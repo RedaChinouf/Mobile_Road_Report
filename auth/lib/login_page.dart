@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'signup_page.dart'; // reuse the colors (darkBlue, amber...) and open SignUpPage
 
@@ -36,13 +37,79 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  String? emailError;
+  String? passwordError;
+
   // Called when the user taps "Se connecter"
-  void _login() {
-    // validate() runs every validator below and returns true if all are OK
-    if (_formKey.currentState!.validate()) {
-      // TODO: later, send email + password to your backend here
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Connexion valide ✅')));
+  Future<void> login() async {
+    setState(() {
+      emailError = null;
+      passwordError = null;
+    });
+
+    // Check if email is empty
+    if (_emailController.text.trim().isEmpty) {
+      setState(() {
+        emailError = 'Please enter your email';
+      });
+      return;
+    }
+
+    // Check if email format is correct
+    if (!_emailController.text.contains('@') ||
+        !_emailController.text.contains('.')) {
+      setState(() {
+        emailError = 'Please enter a valid email';
+      });
+      return;
+    }
+
+    // Check if password is empty
+    if (_passwordController.text.isEmpty) {
+      setState(() {
+        passwordError = 'Please enter your password';
+      });
+      return;
+    }
+
+    // Connect to Supabase
+    try {
+      // Connect to Supabase and authenticate the user
+      await Supabase.instance.client.auth.signInWithPassword(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+
+      if (!mounted) return;
+
+      // Go to HomePage after successful login
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          //change it to Home page
+          builder: (context) => const SignUpPage(),
+        ),
+      );
+    } on AuthException {
+      //showSnackBar when user not sign up
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Email or password is incorrect'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 3),
+        ),
+      );
+    } catch (e) {
+      //Error In server or somting else
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Connection problem. Please try again'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 3),
+        ),
+      );
     }
   }
 
@@ -157,6 +224,7 @@ class _LoginPageState extends State<LoginPage> {
                       children: [
                         // ----- Email -----
                         _label('Email'),
+
                         TextFormField(
                           controller: _emailController,
                           keyboardType: TextInputType.emailAddress,
@@ -164,36 +232,36 @@ class _LoginPageState extends State<LoginPage> {
                             hint: 'vous@exemple.com',
                             icon: Icons.mail_outline,
                           ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return "L'email est obligatoire";
-                            }
-                            // Simple email pattern: text@text.text
-                            final emailPattern = RegExp(
-                              r'^[\w\.\-]+@[\w\-]+(\.[\w\-]+)+$',
-                            );
-                            if (!emailPattern.hasMatch(value.trim())) {
-                              return "Format d'e-mail invalide";
-                            }
-                            return null; // null = no error
-                          },
                         ),
+
+                        if (emailError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 5, left: 5),
+                            child: Text(
+                              emailError!,
+                              style: const TextStyle(
+                                color: Colors.red,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
 
                         // ----- Mot de passe -----
                         _label('Mot de passe'),
+
                         TextFormField(
                           controller: _passwordController,
-                          obscureText: _hidePassword, // true = show dots
+                          obscureText: _hidePassword,
                           decoration: _fieldStyle(
-                            hint: '••••••••',
+                            hint: 'Votre mot de passe',
                             icon: Icons.lock_outline,
-                            // Eye icon: toggles show/hide
+                        
+                          ).copyWith(
                             suffixIcon: IconButton(
                               icon: Icon(
                                 _hidePassword
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                                color: darkBlue,
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
                               ),
                               onPressed: () {
                                 setState(() {
@@ -202,13 +270,19 @@ class _LoginPageState extends State<LoginPage> {
                               },
                             ),
                           ),
-                          validator: (value) {
-                            if (value == null || value.isEmpty) {
-                              return 'Le mot de passe est obligatoire';
-                            }
-                            return null;
-                          },
                         ),
+
+                        if (passwordError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 5, left: 5),
+                            child: Text(
+                              passwordError!,
+                              style: const TextStyle(
+                                color: Colors.red,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
 
                         // ----- Mot de passe oublié ? -----
                         Align(
@@ -251,7 +325,8 @@ class _LoginPageState extends State<LoginPage> {
                           width: double.infinity,
                           height: 56,
                           child: ElevatedButton(
-                            onPressed: _login,
+                            //Connect your Login button
+                            onPressed: login,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: amber,
                               foregroundColor: darkBlue,

@@ -2,8 +2,7 @@ import 'package:auth/login_page.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-
-// Colors (taken from your RoadAlert login screen) - change them here once
+// Colors
 const Color darkBlue = Color(0xFF0D1F3C);
 const Color amber = Color(0xFFFFAB00);
 const Color fieldBackground = Color(0xFFF4F7FD);
@@ -47,37 +46,40 @@ class _SignUpPageState extends State<SignUpPage> {
   }
 
   //------------------------------------------------------------
-
   Future<void> signUp() async {
-  try {
-    final response = await Supabase.instance.client.auth.signUp(
-      email: _emailController.text.trim(),
-      password: _passwordController.text,
-      data: {
-        'nom': _firstNameController.text,
-        'prenom': _lastNameController.text,
-      },
-    );
+    try {
+      final response = await Supabase.instance.client.auth.signUp(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+        data: {
+          'nom': _firstNameController.text,
+          'prenom': _lastNameController.text,
+          'date_naissance': _birthDateController.text,
+        },
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Check your email to verify your account!'),
-      ),
-    );
+      if (response.session != null) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            //change LoginPage to HomePage
+            builder: (context) => const LoginPage(),
+          ),
+        );
+      }
 
-  } on AuthException catch (error) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error.message)),
-    );
-  } catch (error) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Something went wrong: $error')),
-    );
+    } on AuthException catch (error) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (error) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Something went wrong: $error')));
+    }
   }
-  }
-
+  //When user click in create account we need send him a code in mail for verification
   //------------------------------------------------------------
 
   // Opens the calendar and saves the chosen date
@@ -102,7 +104,7 @@ class _SignUpPageState extends State<SignUpPage> {
   }
 
   // Called when the user taps "Créer un compte"
-  void _submitForm() {
+  Future<void> _submitForm() async {
     // validate() runs every validator below and returns true if all are OK
     final formIsValid = _formKey.currentState!.validate();
 
@@ -113,8 +115,7 @@ class _SignUpPageState extends State<SignUpPage> {
 
     if (formIsValid && _acceptTerms) {
       // TODO: later, send the data to your backend here
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Formulaire valide ✅')));
+      await signUp();
     }
   }
 
@@ -462,7 +463,7 @@ class _SignUpPageState extends State<SignUpPage> {
                           width: double.infinity,
                           height: 56,
                           child: ElevatedButton(
-                            onPressed: _submitForm,
+                            onPressed: _submitForm ,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: amber,
                               foregroundColor: darkBlue,
@@ -489,7 +490,7 @@ class _SignUpPageState extends State<SignUpPage> {
                             const Text('Déjà un compte ?'),
                             TextButton(
                               onPressed: () {
-                                // Open the sign up page (the back button returns here)
+                                // Open the login page (the back button returns here)
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(

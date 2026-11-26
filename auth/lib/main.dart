@@ -8,7 +8,7 @@ import 'login_page.dart';
 void main() async {
   await Supabase.initialize(
     publishableKey: "sb_publishable_e2-Scar1nn0YBhbkyoPHlg_gMxyfBM6",
-    url: "https://rzsihoxfemeustsjlfni.supabase.co/rest/v1/",
+    url: "https://rzsihoxfemeustsjlfni.supabase.co",
   );
   runApp(
     const MaterialApp(
