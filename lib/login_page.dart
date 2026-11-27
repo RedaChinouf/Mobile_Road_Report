@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'home_page.dart';
 
 import 'signup_page.dart'; // reuse the colors (darkBlue, amber...) and open SignUpPage
 
@@ -43,7 +44,12 @@ class _LoginPageState extends State<LoginPage> {
       // TODO: later, send email + password to your backend here
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Connexion valide ✅')));
-    }
+    Navigator.pushReplacement(
+  context,
+  MaterialPageRoute(
+    builder: (context) => const HomePage(),
+  ),
+);}
   }
 
   // Helper: the rounded style shared by both fields
