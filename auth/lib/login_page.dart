@@ -108,7 +108,7 @@ class _LoginPageState extends State<LoginPage> {
           content: Text('Email or password is incorrect'),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 1),
+          duration: Duration(seconds: 2),
         ),
       );
     } catch (e) {
