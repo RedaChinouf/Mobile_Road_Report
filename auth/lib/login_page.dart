@@ -1,12 +1,12 @@
-import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-
-import 'signup_page.dart'; // reuse the colors (darkBlue, amber...) and open SignUpPage
-
 // ---------------------------------------------------------------
 // LoginPage: login screen (UI + basic validation only)
-// File location in your project: lib/login_page.dart
 // ---------------------------------------------------------------
+
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'signup_page.dart'; // reuse the colors (darkBlue, amber...) and open SignUpPage
+import 'home_page.dart';
+
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -87,7 +87,7 @@ class _LoginPageState extends State<LoginPage> {
         context,
         MaterialPageRoute(
           //change it to Home page
-          builder: (context) => const SignUpPage(),
+          builder: (context) => const HomePage(),
         ),
       );
     } on AuthException {
@@ -97,7 +97,7 @@ class _LoginPageState extends State<LoginPage> {
           content: Text('Email or password is incorrect'),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
-          duration: Duration(milliseconds: 500),
+          duration: Duration(milliseconds: 100),
         ),
       );
     } catch (e) {
@@ -252,24 +252,24 @@ class _LoginPageState extends State<LoginPage> {
                         TextFormField(
                           controller: _passwordController,
                           obscureText: _hidePassword,
-                          decoration: _fieldStyle(
-                            hint: 'Votre mot de passe',
-                            icon: Icons.lock_outline,
-                        
-                          ).copyWith(
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _hidePassword
-                                    ? Icons.visibility_off
-                                    : Icons.visibility,
+                          decoration:
+                              _fieldStyle(
+                                hint: 'Votre mot de passe',
+                                icon: Icons.lock_outline,
+                              ).copyWith(
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _hidePassword
+                                        ? Icons.visibility_off
+                                        : Icons.visibility,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _hidePassword = !_hidePassword;
+                                    });
+                                  },
+                                ),
                               ),
-                              onPressed: () {
-                                setState(() {
-                                  _hidePassword = !_hidePassword;
-                                });
-                              },
-                            ),
-                          ),
                         ),
 
                         if (passwordError != null)
