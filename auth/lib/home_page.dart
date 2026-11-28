@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart'; //import the mapbox maps flutter package
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:auth/login_page.dart';
 
 //thise line will creat a class called HomePage that will be used to display the home page of the app , it will inherite from StatefulWidget class
 
@@ -11,6 +14,25 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  // Logout function
+  Future<void> logout() async {
+    // 1. Logout from Supabase
+    await Supabase.instance.client.auth.signOut();
+
+    // 2. Reset Remember me
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('rememberMe', false);
+
+    // 3. Go back to Login page
+    if (!mounted) return;
+
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (context) => const LoginPage()),
+      (route) => false,
+    );
+  }
+
   MapboxMap? mapboxMap; //thise line will creat a variable called mapboxMap that will be used to display the mapbox map
 
   @override
@@ -18,6 +40,22 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     //the main structure
     return Scaffold(
+      // Top bar of the HomePage
+      appBar: AppBar(
+        title: const Text('RoadAlert'),
+
+        // Buttons on the right side
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Logout',
+
+            // When user presses the button
+            onPressed: logout,
+          ),
+        ],
+      ),
+    
       body: MapWidget(
         key: const ValueKey("mapwidget"), // thise is a simple line of code that will creat a key for he map widget
         //thise line will initalise the position of the camera
@@ -32,7 +70,6 @@ class _HomePageState extends State<HomePage> {
             ), // the veiw of the camera will be set to the position of the coordinatesa
           ),
           zoom: 12.0, // the initial zooming
-
           // thise line will get the control of the map for later use
         ), // thise line will get the control of the map for later use
         onMapCreated: (MapboxMap controller) {

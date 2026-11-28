@@ -4,9 +4,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'signup_page.dart'; // reuse the colors (darkBlue, amber...) and open SignUpPage
 import 'home_page.dart';
 
+import 'package:shared_preferences/shared_preferences.dart'; //This Packege for remebre me
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -26,8 +28,7 @@ class _LoginPageState extends State<LoginPage> {
   final _passwordController = TextEditingController();
 
   bool _hidePassword = true; // true = password hidden
-  bool _rememberMe =
-      true; // "Se souvenir de moi" (checked by default, like your design)
+  bool _rememberMe = false; // checked by default, like your design
 
   // Free the memory used by the controllers when the page is closed
   @override
@@ -80,6 +81,16 @@ class _LoginPageState extends State<LoginPage> {
         password: _passwordController.text,
       );
 
+      //Get SharedPreferences
+      final prefs = await SharedPreferences.getInstance();
+
+      //Save the Remember me choice
+      await prefs.setBool('rememberMe', _rememberMe);
+
+      /* Check if the page is still active : 
+      mounted == true: Your Login page still exists  
+      mounted == false: Your Login page has been closed or removed.
+      */
       if (!mounted) return;
 
       // Go to HomePage after successful login
@@ -97,7 +108,7 @@ class _LoginPageState extends State<LoginPage> {
           content: Text('Email or password is incorrect'),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
-          duration: Duration(milliseconds: 100),
+          duration: Duration(seconds: 1),
         ),
       );
     } catch (e) {
@@ -284,6 +295,24 @@ class _LoginPageState extends State<LoginPage> {
                             ),
                           ),
 
+                        // Remember me checkbox
+                        Row(
+                          children: [
+                            Checkbox(
+                              value: _rememberMe,
+
+                              // When the user clicks the checkbox
+                              onChanged: (value) {
+                                setState(() {
+                                  _rememberMe = value!;
+                                });
+                              },
+                            ),
+
+                            const Text('Remember me'),
+                          ],
+                        ),
+
                         // ----- Mot de passe oublié ? -----
                         Align(
                           alignment: Alignment.centerRight,
@@ -301,24 +330,6 @@ class _LoginPageState extends State<LoginPage> {
                             ),
                           ),
                         ),
-
-                        // ----- Se souvenir de moi -----
-                        Row(
-                          children: [
-                            Checkbox(
-                              value: _rememberMe,
-                              activeColor: darkBlue,
-                              onChanged: (newValue) {
-                                setState(() {
-                                  _rememberMe = newValue ?? false;
-                                });
-                              },
-                            ),
-                            const Text('Se souvenir de moi'),
-                          ],
-                        ),
-
-                        const SizedBox(height: 16),
 
                         // ----- Button: Se connecter -----
                         SizedBox(
