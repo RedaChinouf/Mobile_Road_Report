@@ -1,28 +1,41 @@
 import 'package:flutter/material.dart';
+import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart'; // import the Mapbox Maps Flutter package
-//import 'signup_page.dart';
-import 'login_page.dart';
-//import 'map_page.dart';
+
 import 'home_page.dart';
+import 'login_page.dart';
 
-
-// "async" because Supabase.initialize needs to be awaited
 void main() async {
-
-  // thise line is needed to unsure that flutter engine is started before supabase
   WidgetsFlutterBinding.ensureInitialized();
+
   await Supabase.initialize(
     publishableKey: "sb_publishable_e2-Scar1nn0YBhbkyoPHlg_gMxyfBM6",
-    url: "https://rzsihoxfemeustsjlfni.supabase.co/rest/v1/",
+    url: "https://rzsihoxfemeustsjlfni.supabase.co",
   );
-  //thise line use the MapboxOption to set the acces token for mapbox maps flutter package
-  MapboxOptions.setAccessToken("pk.eyJ1IjoiYXltYW5ldGFiaWJpYTMwIiwiYSI6ImNtd3h6MWg5NTA1bXoyenM3MnM3NzMxejAifQ.xzAy6qV2Wl0gS7GgIoglhg");
+
+  MapboxOptions.setAccessToken(
+    "pk.eyJ1IjoiYXltYW5ldGFiaWJpYTMwIiwiYSI6ImNtd3h6MWg5NTA1bXoyenM3MnM3NzMxejAifQ.xzAy6qV2Wl0gS7GgIoglhg",
+  );
+
+  final prefs = await SharedPreferences.getInstance();
+  final rememberMe = prefs.getBool('rememberMe') ?? false;
+  final session = Supabase.instance.client.auth.currentSession;
+
+  Widget firstPage;
+  if (rememberMe && session != null) {
+    firstPage = const HomePage();
+  } else {
+    if (session != null) {
+      await Supabase.instance.client.auth.signOut();
+    }
+    firstPage = const LoginPage();
+  }
+
   runApp(
-    const MaterialApp(
+    MaterialApp(
       debugShowCheckedModeBanner: false,
-      //you see LoginPage when you open the app
-      home: LoginPage(),
+      home: firstPage,
     ),
   );
 }

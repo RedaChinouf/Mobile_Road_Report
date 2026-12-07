@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'app_colors.dart';
+import 'forgot_password.dart';
 import 'home_page.dart';
-
-import 'signup_page.dart'; // reuse the colors (darkBlue, amber...) and open SignUpPage
-
-// ---------------------------------------------------------------
-// LoginPage: login screen (UI + basic validation only)
-// File location in your project: lib/login_page.dart
-// ---------------------------------------------------------------
+import 'signup_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -16,20 +15,15 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  // ===== Everything below goes INSIDE _LoginPageState =====
-
-  // The key lets us validate all the form fields with one call
   final _formKey = GlobalKey<FormState>();
 
-  // Controllers let us read what the user typed
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  bool _hidePassword = true; // true = password hidden
-  bool _rememberMe =
-      true; // "Se souvenir de moi" (checked by default, like your design)
+  bool _hidePassword = true;
+  bool _rememberMe = true;
+  bool _isLoading = false;
 
-  // Free the memory used by the controllers when the page is closed
   @override
   void dispose() {
     _emailController.dispose();
@@ -37,22 +31,59 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  // Called when the user taps "Se connecter"
-  void _login() {
-    // validate() runs every validator below and returns true if all are OK
-    if (_formKey.currentState!.validate()) {
-      // TODO: later, send email + password to your backend here
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Connexion valide ✅')));
-    Navigator.pushReplacement(
-  context,
-  MaterialPageRoute(
-    builder: (context) => const HomePage(),
-  ),
-);}
+  Future<void> _login() async {
+    if (_isLoading) return;
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _isLoading = true);
+
+    try {
+      await Supabase.instance.client.auth.signInWithPassword(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('rememberMe', _rememberMe);
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connexion valide ✅')),
+      );
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const HomePage(),
+        ),
+      );
+    } on AuthException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Email ou mot de passe incorrect'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Problème de connexion. Veuillez réessayer.'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 3),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
-  // Helper: the rounded style shared by both fields
   InputDecoration _fieldStyle({
     required String hint,
     required IconData icon,
@@ -80,7 +111,6 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  // Helper: the label text above each field
   Widget _label(String text) {
     return Padding(
       padding: const EdgeInsets.only(top: 16, bottom: 8),
@@ -98,7 +128,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: darkBlue, // dark header background
+      backgroundColor: darkBlue,
       body: SafeArea(
         child: Column(
           children: [
@@ -107,14 +137,11 @@ class _LoginPageState extends State<LoginPage> {
               padding: EdgeInsets.symmetric(vertical: 32),
               child: Column(
                 children: [
-                  // Replace this icon with Image.asset('assets/logo.png') if you have a logo
-                  // ../assets/images/logo.png (is'nt work in flutter)
                   Image(
                     image: AssetImage('assets/images/logo.png'),
-                    height: 110, // change this number to resize
+                    height: 110,
                   ),
                   SizedBox(height: 6),
-                  // Text.rich lets us use two colors in one title
                   Text.rich(
                     TextSpan(
                       style: TextStyle(
@@ -153,7 +180,6 @@ class _LoginPageState extends State<LoginPage> {
                     topRight: Radius.circular(40),
                   ),
                 ),
-                // Scrollable so the keyboard doesn't hide the fields
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                   child: Form(
@@ -174,14 +200,13 @@ class _LoginPageState extends State<LoginPage> {
                             if (value == null || value.trim().isEmpty) {
                               return "L'email est obligatoire";
                             }
-                            // Simple email pattern: text@text.text
                             final emailPattern = RegExp(
                               r'^[\w\.\-]+@[\w\-]+(\.[\w\-]+)+$',
                             );
                             if (!emailPattern.hasMatch(value.trim())) {
                               return "Format d'e-mail invalide";
                             }
-                            return null; // null = no error
+                            return null;
                           },
                         ),
 
@@ -189,11 +214,10 @@ class _LoginPageState extends State<LoginPage> {
                         _label('Mot de passe'),
                         TextFormField(
                           controller: _passwordController,
-                          obscureText: _hidePassword, // true = show dots
+                          obscureText: _hidePassword,
                           decoration: _fieldStyle(
                             hint: '••••••••',
                             icon: Icons.lock_outline,
-                            // Eye icon: toggles show/hide
                             suffixIcon: IconButton(
                               icon: Icon(
                                 _hidePassword
@@ -221,7 +245,13 @@ class _LoginPageState extends State<LoginPage> {
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: () {
-                              // TODO: open the "forgot password" page
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      const ForgotPasswordPage(),
+                                ),
+                              );
                             },
                             child: const Text(
                               'Mot de passe oublié ?',
@@ -257,7 +287,7 @@ class _LoginPageState extends State<LoginPage> {
                           width: double.infinity,
                           height: 56,
                           child: ElevatedButton(
-                            onPressed: _login,
+                            onPressed: _isLoading ? null : _login,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: amber,
                               foregroundColor: darkBlue,
@@ -265,33 +295,45 @@ class _LoginPageState extends State<LoginPage> {
                                 borderRadius: BorderRadius.circular(16),
                               ),
                             ),
-                            child: const Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  'Se connecter',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                SizedBox(width: 8),
-                                Icon(Icons.chevron_right),
-                              ],
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 200),
+                              child: _isLoading
+                                  ? const SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: darkBlue,
+                                      ),
+                                    )
+                                  : const Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          'Se connecter',
+                                          style: TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        SizedBox(width: 8),
+                                        Icon(Icons.chevron_right),
+                                      ],
+                                    ),
                             ),
                           ),
                         ),
 
                         const SizedBox(height: 16),
 
-                        // ----- Navigation: Pas de compte ? Créer un compte -----
+                        // ----- Navigation: Pas encore de compte ? -----
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             const Text('Pas encore de compte ?'),
                             TextButton(
                               onPressed: () {
-                                // Open the sign up page (the back button returns here)
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
