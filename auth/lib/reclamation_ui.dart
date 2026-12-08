@@ -12,7 +12,7 @@ class CategorieReclamation {
 // Les 7 catégories (codes SANS accents, identiques à ceux du SQL).
 const List<CategorieReclamation> kCategories = [
   CategorieReclamation('tampon_manquant','Tampon manquant',Icons.blur_circular,),
-  CategorieReclamation('tranchee','Nids de pouple',Icons.circle_outlined,),
+  CategorieReclamation('tranchee','Nids de poule',Icons.circle_outlined,),
   CategorieReclamation('chute_arbre', 'Chute d\'arbre', Icons.park),
   CategorieReclamation('chaussee_degradee','Chaussée dégradée',Icons.add_road,),
   CategorieReclamation('panne_eclairage','Panne d\'éclairage',Icons.lightbulb_outline, ),
@@ -36,9 +36,8 @@ String libelleStatut(String? statut) {
     case 'resolu':
       return 'Résolue';
     case 'inprogress':
-      return 'En cours';
     default:
-      return 'En attente';
+      return 'En cours';
   }
 }
 

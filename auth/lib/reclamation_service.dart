@@ -8,14 +8,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 // CLASSE : ReclamationService
 // Cette classe centralise toutes les opérations liées aux réclamations dans Supabase.
 
-// Les pages Flutter (home_page.dart, formulaire, etc.) appellent les méthodes de cette classe au lieud'effectuer directement des requêtes SQL.
+// Les pages Flutter (home_page.dart, formulaire, etc.) appellent les méthodes de cette
+// classe au lieud'effectuer directement des requêtes SQL.
 
-// Avantages :
-//- Code organisé et réutilisable.
-//- Moins de duplication dans les pages.
-//- Gestion centralisée des erreurs.
-//- Séparation entre interface et accès aux données.
-//
 // IMPORTANT : Les protections réelles restent dans
 // Supabase (RLS, permissions, triggers et Storage policies).
 //Les vérifications Flutter ne remplacent pas la sécurité SQL.

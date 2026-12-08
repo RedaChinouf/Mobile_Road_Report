@@ -1,12 +1,9 @@
 import 'package:auth/login_page.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
 // Colors
-const Color darkBlue = Color(0xFF0D1F3C);
-const Color amber = Color(0xFFFFAB00);
-const Color fieldBackground = Color(0xFFF4F7FD);
-const Color fieldBorder = Color(0xFFDDE5F2);
+import 'app_colors.dart';
+export 'app_colors.dart';
 
 // StatefulWidget because the screen changes (show/hide password, checkbox, date...)
 class SignUpPage extends StatefulWidget {

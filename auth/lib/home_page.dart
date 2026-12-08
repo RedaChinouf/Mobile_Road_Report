@@ -3,6 +3,7 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart'; //import the mapb
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:auth/login_page.dart';
+import 'package:auth/new_reclamation_page.dart';
 
 //thise line will creat a class called HomePage that will be used to display the home page of the app , it will inherite from StatefulWidget class
 
@@ -32,7 +33,20 @@ class _HomePageState extends State<HomePage> {
       (route) => false,
     );
   }
-
+// Ouvre la page de création d'une nouvelle réclamation
+  void _ouvrirNouvelleReclamation() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (pageContext) => NewReclamationPage(
+          onCreated: () {
+            // Ferme NewReclamationPage et revient sur la carte
+            Navigator.of(pageContext).pop();
+          },
+        ),
+      ),
+    );
+  }
   MapboxMap? mapboxMap; //thise line will creat a variable called mapboxMap that will be used to display the mapbox map
 
   @override
@@ -75,6 +89,13 @@ class _HomePageState extends State<HomePage> {
         onMapCreated: (MapboxMap controller) {
           mapboxMap = controller; // thise line will set the mapboxMap variable to the controller of the map
         },
+      ),
+
+        floatingActionButton: FloatingActionButton(
+        onPressed: _ouvrirNouvelleReclamation,
+        tooltip: 'Nouvelle réclamation',
+        backgroundColor: Colors.amber,
+        child: const Icon(Icons.add),
       ),
     );
   }
