@@ -29,6 +29,9 @@ class _HomePageState extends State<HomePage> {
   bool _isLoadingAlerts = true;
   bool _isEmploye = false;
   bool _isLocating = false;
+  bool _isFollowingLocation = false;
+  double? _locationAccuracyMeters;
+  StreamSubscription<geo.Position>? _positionSubscription;
 
   MapboxMap? mapboxMap;
   PointAnnotationManager? _annotationManager;
@@ -51,6 +54,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _positionSubscription?.cancel();
     _renderVersion++;
     mapboxMap = null;
     _annotationManager = null;
@@ -295,6 +299,7 @@ class _HomePageState extends State<HomePage> {
       );
 
       if (!mounted || mapboxMap != map) return;
+      setState(() => _locationAccuracyMeters = position.accuracy);
 
       // Affiche le point bleu de position actuelle sur la carte Mapbox.
       await map.location.updateSettings(
@@ -335,13 +340,103 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _flyToLocation(double lat, double lng, {double zoom = 15.0}) async {
+  Future<bool> _ensureLocationPermission() async {
+    if (!await geo.Geolocator.isLocationServiceEnabled()) {
+      if (!mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Activez le GPS pour utiliser cette fonction.'),
+          action: SnackBarAction(
+            label: 'Paramètres',
+            onPressed: () => geo.Geolocator.openLocationSettings(),
+          ),
+        ),
+      );
+      return false;
+    }
+
+    var permission = await geo.Geolocator.checkPermission();
+    if (permission == geo.LocationPermission.denied) {
+      permission = await geo.Geolocator.requestPermission();
+    }
+    final granted = permission == geo.LocationPermission.whileInUse ||
+        permission == geo.LocationPermission.always;
+    if (!granted && mounted) {
+      final permanentlyDenied = permission == geo.LocationPermission.deniedForever;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(permanentlyDenied
+              ? 'Autorisez la localisation dans les paramètres de l’application.'
+              : 'L’autorisation de localisation est nécessaire.'),
+          action: permanentlyDenied
+              ? SnackBarAction(
+                  label: 'Paramètres',
+                  onPressed: () => geo.Geolocator.openAppSettings(),
+                )
+              : null,
+        ),
+      );
+    }
+    return granted;
+  }
+
+  Future<void> _toggleFollowLocation() async {
+    if (_isFollowingLocation) {
+      await _positionSubscription?.cancel();
+      _positionSubscription = null;
+      if (mounted) setState(() => _isFollowingLocation = false);
+      return;
+    }
+
+    if (mapboxMap == null || !await _ensureLocationPermission()) return;
+    if (!mounted) return;
+
+    setState(() => _isFollowingLocation = true);
+    const settings = geo.LocationSettings(
+      accuracy: geo.LocationAccuracy.high,
+      distanceFilter: 10,
+    );
+
+    _positionSubscription = geo.Geolocator.getPositionStream(
+      locationSettings: settings,
+    ).listen(
+      (position) async {
+        if (!mounted || !_isFollowingLocation) return;
+        setState(() => _locationAccuracyMeters = position.accuracy);
+        try {
+          await _flyToLocation(
+            position.latitude,
+            position.longitude,
+            zoom: 16,
+            durationMs: 350,
+          );
+        } catch (e) {
+          debugPrint('Follow location camera error: $e');
+        }
+      },
+      onError: (Object error) {
+        debugPrint('Follow location stream error: $error');
+        if (!mounted) return;
+        setState(() => _isFollowingLocation = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Suivi GPS interrompu.')),
+        );
+      },
+    );
+  }
+
+  Future<void> _flyToLocation(
+    double lat,
+    double lng, {
+    double zoom = 15.0,
+    int durationMs = 850,
+  }) async {
     await mapboxMap?.flyTo(
       CameraOptions(
         center: Point(coordinates: Position(lng, lat)),
         zoom: zoom,
       ),
-      MapAnimationOptions(duration: 850),
+      MapAnimationOptions(duration: durationMs),
     );
   }
 
@@ -433,6 +528,33 @@ class _HomePageState extends State<HomePage> {
                         )
                       : const Icon(Icons.my_location_rounded),
                 ),
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'follow_location',
+                  tooltip: _isFollowingLocation
+                      ? 'Arrêter le suivi GPS'
+                      : 'Suivre mes déplacements',
+                  backgroundColor: _isFollowingLocation ? darkBlue : Colors.white.withValues(alpha: 0.92),
+                  foregroundColor: _isFollowingLocation ? Colors.white : darkBlue,
+                  onPressed: _toggleFollowLocation,
+                  child: Icon(_isFollowingLocation
+                      ? Icons.navigation_rounded
+                      : Icons.near_me_outlined),
+                ),
+                if (_locationAccuracyMeters != null) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '± ${_locationAccuracyMeters!.round()} m',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: darkBlue),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 FloatingActionButton.small(
                   heroTag: 'refresh_markers',
