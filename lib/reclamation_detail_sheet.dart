@@ -1,20 +1,30 @@
 import 'package:flutter/material.dart';
+
 import 'app_colors.dart';
 import 'reclamation_service.dart';
 import 'reclamation_ui.dart';
 import 'reclamation_utils.dart';
 
+/// Affiche le détail d'un signalement ou d'un groupe de signalements.
+///
+/// La valeur retournée est `true` lorsqu'un statut a été modifié et `null`
+/// lorsque la fenêtre est simplement fermée.
 Future<bool?> afficherResumeReclamations(
   BuildContext context,
   List<Map<String, dynamic>> groupe, {
   required bool modeEmploye,
 }) {
+  // Évite l'accès à `groupe.first` avec une liste vide.
+  if (groupe.isEmpty) return Future<bool?>.value(null);
+
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (contexteFenetre) => _ResumeReclamations(
-      groupe: groupe,
+    builder: (_) => _ResumeReclamations(
+      // Copie la liste afin qu'une modification externe de celle-ci
+      // n'affecte pas la fenêtre pendant son affichage.
+      groupe: List<Map<String, dynamic>>.unmodifiable(groupe),
       modeEmploye: modeEmploye,
     ),
   );
@@ -34,170 +44,259 @@ class _ResumeReclamations extends StatefulWidget {
 }
 
 class _ResumeReclamationsState extends State<_ResumeReclamations> {
-  bool _enCours = false;
+  String? _statutEnCours;
+
+  bool get _enCours => _statutEnCours != null;
 
   Future<void> _changerStatut(String nouveauStatut) async {
-    setState(() => _enCours = true);
+    if (_enCours) return;
+
+    setState(() => _statutEnCours = nouveauStatut);
+
     try {
-      final ids = widget.groupe.map((r) => r['reclamation_nr'] as int).toList();
+      final ids = widget.groupe.map(_lireNumeroReclamation).toList(growable: false);
+
       await ReclamationService.modifierStatutGroupe(
         reclamationNrs: ids,
         nouveauStatut: nouveauStatut,
       );
+
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } catch (e) {
+    } catch (error) {
       if (!mounted) return;
-      setState(() => _enCours = false);
+
+      setState(() => _statutEnCours = null);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de changer le statut : $e')),
+        SnackBar(
+          content: Text('Impossible de changer le statut : $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
     }
   }
 
+  int _lireNumeroReclamation(Map<String, dynamic> reclamation) {
+    final valeur = reclamation['reclamation_nr'];
+
+    if (valeur is int) return valeur;
+    if (valeur is num) return valeur.toInt();
+
+    final numero = int.tryParse(valeur?.toString() ?? '');
+    if (numero != null) return numero;
+
+    throw FormatException(
+      'Numéro de réclamation invalide : ${valeur ?? 'absent'}',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final first = widget.groupe.first;
-    final categorie = categorieParCode(first['categorie']);
-    final String? statut = first['statut'] as String?;
-    final Color statusColor = couleurStatut(statut);
-    final int nombre = widget.groupe.length;
+    final premiereReclamation = widget.groupe.first;
+    final categorie = categorieParCode(premiereReclamation['categorie']);
+    final statut = premiereReclamation['statut']?.toString();
+    final statusColor = couleurStatut(statut);
+    final nombre = widget.groupe.length;
+    final media = MediaQuery.of(context);
+    final hauteurDisponible =
+        media.size.height - media.viewInsets.bottom - media.padding.top - 20;
+    final hauteurMaximale = hauteurDisponible > 200
+        ? hauteurDisponible
+        : media.size.height;
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.58,
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x330D1F3C),
-            blurRadius: 24,
-            offset: Offset(0, 8),
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+          constraints: BoxConstraints(maxHeight: hauteurMaximale),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x330D1F3C),
+                blurRadius: 24,
+                offset: Offset(0, 8),
+              ),
+            ],
           ),
-        ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildHandle(),
+              _buildHeader(
+                categorie: categorie,
+                couleur: statusColor,
+                nombre: nombre,
+              ),
+              const Divider(height: 18),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  itemCount: nombre,
+                  itemBuilder: (context, index) => _DetailItem(
+                    reclamation: widget.groupe[index],
+                    numero: nombre > 1 ? index + 1 : null,
+                  ),
+                ),
+              ),
+              if (widget.modeEmploye) _buildActions(),
+            ],
+          ),
+        ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    );
+  }
+
+  Widget _buildHandle() {
+    return Container(
+      width: 40,
+      height: 4,
+      margin: const EdgeInsets.only(top: 12, bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
+  }
+
+  Widget _buildHeader({
+    required CategorieReclamation categorie,
+    required Color couleur,
+    required int nombre,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
         children: [
           Container(
-            width: 40,
-            height: 4,
-            margin: const EdgeInsets.only(top: 12, bottom: 10),
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(2),
+              color: couleur.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(14),
             ),
+            child: Icon(categorie.icone, color: couleur, size: 26),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Row(
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(categorie.icone, color: statusColor, size: 26),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        nombre > 1
-                            ? '${categorie.libelle} ($nombre signalements)'
-                            : categorie.libelle,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: darkBlue,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        categorie.description,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.black.withValues(alpha: 0.62),
-                        ),
-                      ),
-                    ],
+                Text(
+                  nombre > 1
+                      ? '${categorie.libelle} ($nombre signalements)'
+                      : categorie.libelle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: darkBlue,
                   ),
                 ),
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close_rounded),
+                const SizedBox(height: 2),
+                Text(
+                  categorie.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Colors.black.withValues(alpha: 0.62),
+                  ),
                 ),
               ],
             ),
           ),
-          const Divider(height: 18),
-          Flexible(
-            child: ListView.builder(
-              shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-              itemCount: nombre,
-              itemBuilder: (contexte, i) => _DetailItem(
-                reclamation: widget.groupe[i],
-                numero: nombre > 1 ? i + 1 : null,
-              ),
-            ),
+          IconButton(
+            tooltip: 'Fermer',
+            onPressed: _enCours ? null : () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded),
           ),
-          if (widget.modeEmploye)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _enCours
-                          ? null
-                          : () => _changerStatut(ReclamationService.statutRefuse),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: statusNotApprovedRed,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text('Refuser'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _enCours
-                          ? null
-                          : () => _changerStatut(ReclamationService.statutEnCours),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: statusInProgressAmber,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text('En cours'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _enCours
-                          ? null
-                          : () => _changerStatut(ReclamationService.statutResolu),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: statusFinishedGreen,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text('Terminé'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
         ],
       ),
+    );
+  }
+
+  Widget _buildActions() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Sur les écrans étroits, deux boutons par ligne évitent les
+          // libellés tronqués, notamment avec une taille de texte élevée.
+          final largeurBouton = constraints.maxWidth < 360
+              ? (constraints.maxWidth - 8) / 2
+              : (constraints.maxWidth - 16) / 3;
+
+          return Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              SizedBox(
+                width: largeurBouton,
+                child: _boutonStatut(
+                  libelle: 'Refuser',
+                  statut: ReclamationService.statutRefuse,
+                  couleur: statusNotApprovedRed,
+                ),
+              ),
+              SizedBox(
+                width: largeurBouton,
+                child: _boutonStatut(
+                  libelle: 'En cours',
+                  statut: ReclamationService.statutEnCours,
+                  couleur: statusInProgressAmber,
+                ),
+              ),
+              SizedBox(
+                width: largeurBouton,
+                child: _boutonStatut(
+                  libelle: 'Terminé',
+                  statut: ReclamationService.statutResolu,
+                  couleur: statusFinishedGreen,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _boutonStatut({
+    required String libelle,
+    required String statut,
+    required Color couleur,
+  }) {
+    final chargement = _statutEnCours == statut;
+
+    return FilledButton(
+      onPressed: _enCours ? null : () => _changerStatut(statut),
+      style: FilledButton.styleFrom(
+        backgroundColor: couleur,
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        minimumSize: const Size(0, 46),
+      ),
+      child: chargement
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            )
+          : Text(
+              libelle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
     );
   }
 }
@@ -210,11 +309,10 @@ class _DetailItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String? statut = reclamation['statut'] as String?;
-    final List<String> photos = List<String>.from(
-      (reclamation['photos'] as List?) ?? const [],
-    );
-    final String description = (reclamation['description'] as String?) ?? '';
+    final statut = reclamation['statut']?.toString();
+    final photos = _lirePhotos(reclamation['photos']);
+    final description = reclamation['description']?.toString().trim() ?? '';
+    final nomRoute = reclamation['route_name']?.toString().trim();
 
     return Container(
       margin: EdgeInsets.only(bottom: numero != null ? 12 : 0),
@@ -227,23 +325,34 @@ class _DetailItem extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              if (numero != null)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Text(
-                    '#$numero',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: darkBlue,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (numero != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Text(
+                        '#$numero',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: darkBlue,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              buildStatutBadge(statut),
-              const Spacer(),
+                  buildStatutBadge(statut),
+                ],
+              ),
               Text(
-                libelleDanger(reclamation['danger_level'] as String?),
+                libelleDanger(reclamation['danger_level']?.toString()),
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -262,17 +371,29 @@ class _DetailItem extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          _infoRow(Icons.location_on_outlined, '${reclamation['route_name']}'),
+          _infoRow(
+            Icons.location_on_outlined,
+            nomRoute == null || nomRoute.isEmpty
+                ? 'Lieu non renseigné'
+                : nomRoute,
+          ),
           const SizedBox(height: 4),
           _infoRow(
             Icons.my_location_outlined,
-            '${(reclamation['latitude'] as num).toStringAsFixed(5)}, '
-            '${(reclamation['longitude'] as num).toStringAsFixed(5)}',
+            _formaterCoordonnees(
+              reclamation['latitude'],
+              reclamation['longitude'],
+            ),
           ),
           const SizedBox(height: 4),
           _infoRow(
             Icons.schedule_rounded,
-            formaterDate(reclamation['date_reclamation'], avecHeure: true),
+            reclamation['date_reclamation'] == null
+                ? 'Date non renseignée'
+                : formaterDate(
+                    reclamation['date_reclamation'],
+                    avecHeure: true,
+                  ),
           ),
           if (description.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -285,11 +406,13 @@ class _DetailItem extends StatelessWidget {
             const SizedBox(height: 10),
             SizedBox(
               height: 84,
-              child: ListView(
+              child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                children: [
-                  for (final chemin in photos) _PhotoThumbnail(chemin: chemin),
-                ],
+                itemCount: photos.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, index) => _PhotoThumbnail(
+                  chemin: photos[index],
+                ),
               ),
             ),
           ],
@@ -306,6 +429,8 @@ class _DetailItem extends StatelessWidget {
         Expanded(
           child: Text(
             text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 13, color: darkBlue),
           ),
         ),
@@ -314,8 +439,32 @@ class _DetailItem extends StatelessWidget {
   }
 }
 
+List<String> _lirePhotos(dynamic valeur) {
+  if (valeur is! List) return const [];
+
+  return valeur
+      .whereType<String>()
+      .map((chemin) => chemin.trim())
+      .where((chemin) => chemin.isNotEmpty)
+      .toList(growable: false);
+}
+
+String _formaterCoordonnees(dynamic latitude, dynamic longitude) {
+  final lat = _lireNombre(latitude);
+  final lon = _lireNombre(longitude);
+
+  if (lat == null || lon == null) return 'Coordonnées indisponibles';
+  return '${lat.toStringAsFixed(5)}, ${lon.toStringAsFixed(5)}';
+}
+
+double? _lireNombre(dynamic valeur) {
+  if (valeur is num) return valeur.toDouble();
+  return double.tryParse(valeur?.toString() ?? '');
+}
+
 class _PhotoThumbnail extends StatefulWidget {
   const _PhotoThumbnail({required this.chemin});
+
   final String chemin;
 
   @override
@@ -323,34 +472,99 @@ class _PhotoThumbnail extends StatefulWidget {
 }
 
 class _PhotoThumbnailState extends State<_PhotoThumbnail> {
-  late final Future<String> _url = ReclamationService.urlPhoto(widget.chemin);
+  late Future<String> _url;
+
+  @override
+  void initState() {
+    super.initState();
+    _chargerUrl();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhotoThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chemin != widget.chemin) _chargerUrl();
+  }
+
+  void _chargerUrl() {
+    _url = ReclamationService.urlPhoto(widget.chemin);
+  }
+
+  void _reessayer() {
+    setState(_chargerUrl);
+  }
+
+  Widget _afficherErreur() {
+    return ColoredBox(
+      color: Colors.black12,
+      child: Center(
+        child: IconButton(
+          tooltip: 'Réessayer le chargement de la photo',
+          onPressed: _reessayer,
+          icon: const Icon(Icons.refresh_rounded, color: darkBlue),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: SizedBox(
-          width: 84,
-          height: 84,
-          child: FutureBuilder<String>(
-            future: _url,
-            builder: (contexte, snapshot) {
-              if (snapshot.hasError) {
-                return const ColoredBox(
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+        width: 84,
+        height: 84,
+        child: FutureBuilder<String>(
+          future: _url,
+          builder: (context, snapshot) {
+            if (snapshot.hasError ||
+                (snapshot.hasData && snapshot.data!.trim().isEmpty)) {
+              return _afficherErreur();
+            }
+
+            if (snapshot.connectionState != ConnectionState.done ||
+                !snapshot.hasData) {
+              return const ColoredBox(
+                color: Colors.black12,
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              );
+            }
+
+            return Image.network(
+              snapshot.data!,
+              key: ValueKey(snapshot.data),
+              fit: BoxFit.cover,
+              loadingBuilder: (context, child, loadingProgress) {
+                if (loadingProgress == null) return child;
+
+                final total = loadingProgress.expectedTotalBytes;
+                final progress = total == null
+                    ? null
+                    : loadingProgress.cumulativeBytesLoaded / total;
+
+                return ColoredBox(
                   color: Colors.black12,
-                  child: Icon(Icons.broken_image_outlined),
+                  child: Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        value: progress,
+                        strokeWidth: 2,
+                      ),
+                    ),
+                  ),
                 );
-              }
-              if (!snapshot.hasData) {
-                return const Center(
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                );
-              }
-              return Image.network(snapshot.data!, fit: BoxFit.cover);
-            },
-          ),
+              },
+              errorBuilder: (context, error, stackTrace) => _afficherErreur(),
+            );
+          },
         ),
       ),
     );
