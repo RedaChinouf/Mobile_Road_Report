@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -37,6 +38,7 @@ class _HomePageState extends State<HomePage> {
 
   final Map<String, List<Map<String, dynamic>>> _groupesParMarqueur = {};
   int _renderVersion = 0;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -46,6 +48,10 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _renderVersion++;
+    mapboxMap = null;
+    _annotationManager = null;
     _searchController.dispose();
     super.dispose();
   }
@@ -155,10 +161,17 @@ class _HomePageState extends State<HomePage> {
         ? grouperReclamations(_filteredReclamations)
         : _filteredReclamations.map((r) => [r]).toList();
 
-    for (final groupe in groupes) {
+    for (var index = 0; index < groupes.length; index++) {
+      if (!mounted || version != _renderVersion) return;
+      final groupe = groupes[index];
+      if (groupe.isEmpty) continue;
       final premier = groupe.first;
-      final double lat = (premier['latitude'] as num).toDouble();
-      final double lng = (premier['longitude'] as num).toDouble();
+      final latitude = premier['latitude'];
+      final longitude = premier['longitude'];
+      if (latitude is! num || longitude is! num) continue;
+      final double lat = latitude.toDouble();
+      final double lng = longitude.toDouble();
+      if (!lat.isFinite || !lng.isFinite || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
       final String catCode = (premier['categorie'] as String?) ?? 'autre';
       final String statut = (premier['statut'] as String?) ?? 'inprogress';
 
@@ -179,15 +192,26 @@ class _HomePageState extends State<HomePage> {
         ),
       );
       _groupesParMarqueur[annotation.id] = groupe;
+
+      // Laisse Flutter traiter les frames pendant l'ajout de grandes séries.
+      if (index > 0 && index % 20 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
     }
 
     if (flyToFirst && groupes.isNotEmpty && version == _renderVersion) {
-      final first = groupes.first.first;
-      await _flyToLocation(
-        (first['latitude'] as num).toDouble(),
-        (first['longitude'] as num).toDouble(),
-        zoom: 13.5,
-      );
+      // Cherche le premier point valide pour éviter un cast invalide.
+      for (final groupe in groupes) {
+        if (groupe.isEmpty) continue;
+        final lat = groupe.first['latitude'];
+        final lng = groupe.first['longitude'];
+        if (lat is num && lng is num && lat.toDouble().isFinite &&
+            lng.toDouble().isFinite && lat >= -90 && lat <= 90 &&
+            lng >= -180 && lng <= 180) {
+          await _flyToLocation(lat.toDouble(), lng.toDouble(), zoom: 13.5);
+          break;
+        }
+      }
     }
   }
 
@@ -202,23 +226,29 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _onSearchSubmitted(String query) {
-    final trimmed = query.trim().toLowerCase();
-    setState(() {
-      if (trimmed.isEmpty) {
-        _filteredReclamations = _allReclamations;
-      } else {
-        _filteredReclamations = _allReclamations.where((r) {
-          final rue = (r['route_name'] ?? '').toString().toLowerCase();
-          final cat = categorieParCode(r['categorie']).libelle.toLowerCase();
-          final stat = libelleStatut(r['statut'] as String?).toLowerCase();
-          return rue.contains(trimmed) ||
-              cat.contains(trimmed) ||
-              stat.contains(trimmed);
-        }).toList();
-      }
-    });
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      final trimmed = query.trim().toLowerCase();
+      setState(() {
+        if (trimmed.isEmpty) {
+          _filteredReclamations = _allReclamations;
+        } else {
+          _filteredReclamations = _allReclamations.where((r) {
+            final rue = (r['route_name'] ?? '').toString().toLowerCase();
+            final cat = categorieParCode(r['categorie']).libelle.toLowerCase();
+            final stat = libelleStatut(r['statut'] as String?).toLowerCase();
+            return rue.contains(trimmed) ||
+                cat.contains(trimmed) ||
+                stat.contains(trimmed);
+          }).toList();
+        }
+      });
 
-    _renderMarkers(flyToFirst: true);
+      // Ne déplace pas la caméra à chaque frappe : cela provoquait
+      // des animations concurrentes et des saccades sur la carte.
+      _renderMarkers(flyToFirst: false);
+    });
   }
 
   Future<void> _openCreateAlert() async {
@@ -482,11 +512,11 @@ class _HomePageState extends State<HomePage> {
       child: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _LegendDot(color: statusNotApprovedRed, label: 'Non approuvée'),
+          _LegendDot(color: ui.Color.fromARGB(255, 255, 6, 2), label: 'Non approuvée'),
           SizedBox(width: 12),
           _LegendDot(color: statusInProgressAmber, label: 'En cours'),
           SizedBox(width: 12),
-          _LegendDot(color: statusFinishedGreen, label: 'Terminée'),
+          _LegendDot(color: ui.Color.fromARGB(255, 3, 189, 12), label: 'Terminée'),
         ],
       ),
     );
@@ -507,7 +537,7 @@ class _HomePageState extends State<HomePage> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(38),
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          filter: ui.ImageFilter.blur(sigmaX: 3, sigmaY: 3),
           child: Container(
             height: 54,
             padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -603,7 +633,7 @@ class _HomePageState extends State<HomePage> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(38),
             child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              filter: ui.ImageFilter.blur(sigmaX: 3, sigmaY: 3),
               child: Container(
                 height: 72,
                 decoration: BoxDecoration(
