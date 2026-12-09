@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -27,6 +28,7 @@ class _HomePageState extends State<HomePage> {
   bool _isLoggingOut = false;
   bool _isLoadingAlerts = true;
   bool _isEmploye = false;
+  bool _isLocating = false;
 
   MapboxMap? mapboxMap;
   PointAnnotationManager? _annotationManager;
@@ -215,6 +217,124 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _locateMe() async {
+    if (_isLocating) return;
+
+    final map = mapboxMap;
+    if (map == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('La carte est encore en cours de chargement.')),
+      );
+      return;
+    }
+
+    setState(() => _isLocating = true);
+
+    try {
+      final bool serviceEnabled =
+          await geo.Geolocator.isLocationServiceEnabled();
+
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Activez le GPS pour vous localiser.'),
+            action: SnackBarAction(
+              label: 'Paramètres',
+              onPressed: () {
+                geo.Geolocator.openLocationSettings();
+              },
+            ),
+          ),
+        );
+        return;
+      }
+
+      geo.LocationPermission permission =
+          await geo.Geolocator.checkPermission();
+
+      if (permission == geo.LocationPermission.denied) {
+        permission = await geo.Geolocator.requestPermission();
+      }
+
+      final bool permissionGranted =
+          permission == geo.LocationPermission.whileInUse ||
+          permission == geo.LocationPermission.always;
+
+      if (!permissionGranted) {
+        if (!mounted) return;
+
+        final bool permanentlyDenied =
+            permission == geo.LocationPermission.deniedForever;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              permanentlyDenied
+                  ? 'Autorisez la localisation dans les paramètres de l’application.'
+                  : 'L’autorisation de localisation est nécessaire.',
+            ),
+            action: permanentlyDenied
+                ? SnackBarAction(
+                    label: 'Paramètres',
+                    onPressed: () {
+                      geo.Geolocator.openAppSettings();
+                    },
+                  )
+                : null,
+          ),
+        );
+        return;
+      }
+
+      final position = await geo.Geolocator.getCurrentPosition(
+        locationSettings: const geo.LocationSettings(
+          accuracy: geo.LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+
+      if (!mounted || mapboxMap != map) return;
+
+      // Affiche le point bleu de position actuelle sur la carte Mapbox.
+      await map.location.updateSettings(
+        LocationComponentSettings(
+          enabled: true,
+          pulsingEnabled: true,
+          showAccuracyRing: true,
+        ),
+      );
+
+      await _flyToLocation(
+        position.latitude,
+        position.longitude,
+        zoom: 16.0,
+      );
+    } on TimeoutException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'La localisation prend trop de temps. Vérifiez le GPS et réessayez.',
+          ),
+        ),
+      );
+    } catch (e, stackTrace) {
+      debugPrint('Location error: $e');
+      debugPrintStack(stackTrace: stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de récupérer votre position. Réessayez.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isLocating = false);
+      }
+    }
+  }
+
   Future<void> _flyToLocation(double lat, double lng, {double zoom = 15.0}) async {
     await mapboxMap?.flyTo(
       CameraOptions(
@@ -299,6 +419,21 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                FloatingActionButton.small(
+                  heroTag: 'locate_me',
+                  tooltip: 'Me localiser',
+                  backgroundColor: Colors.white.withValues(alpha: 0.92),
+                  foregroundColor: darkBlue,
+                  onPressed: _isLocating ? null : _locateMe,
+                  child: _isLocating
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.my_location_rounded),
+                ),
+                const SizedBox(height: 10),
                 FloatingActionButton.small(
                   heroTag: 'refresh_markers',
                   backgroundColor: Colors.white.withValues(alpha: 0.92),
