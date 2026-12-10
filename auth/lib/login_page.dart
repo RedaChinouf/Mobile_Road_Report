@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'forgot_password.dart';
 import 'signup_page.dart'; // reuse the colors (darkBlue, amber...) and open SignUpPage
 import 'home_page.dart';
 
@@ -318,7 +319,12 @@ class _LoginPageState extends State<LoginPage> {
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: () {
-                              // TODO: open the "forgot password" page
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const ForgotPasswordPage(),
+                                ),
+                              );
                             },
                             child: const Text(
                               'Mot de passe oublié ?',
