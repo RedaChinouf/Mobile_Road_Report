@@ -236,14 +236,33 @@ class _HomePageState extends State<HomePage> {
       _groupesParMarqueur[annotation.id] = groupe;
     }
 
-    // Déplacer la caméra vers le premier signalement si demandé.
+    // Centrer sur le signalement non résolu le plus ancien si demandé.
     if (flyToFirst && groupes.isNotEmpty && version == _renderVersion) {
-      final first = groupes.first.first;
-      await _flyToLocation(
-        (first['latitude'] as num).toDouble(),
-        (first['longitude'] as num).toDouble(),
-        zoom: 13.5,
-      );
+      final candidates = _filteredReclamations
+          .where((r) => r['statut'] != ReclamationService.statutResolu)
+          .toList();
+
+      candidates.sort((a, b) {
+        final dateA = DateTime.tryParse(
+          a['date_reclamation']?.toString() ?? '',
+        );
+        final dateB = DateTime.tryParse(
+          b['date_reclamation']?.toString() ?? '',
+        );
+
+        if (dateA == null) return dateB == null ? 0 : 1;
+        if (dateB == null) return -1;
+        return dateA.compareTo(dateB);
+      });
+
+      if (candidates.isNotEmpty) {
+        final cible = candidates.first;
+        await _flyToLocation(
+          (cible['latitude'] as num).toDouble(),
+          (cible['longitude'] as num).toDouble(),
+          zoom: 15.0,
+        );
+      }
     }
   }
 
