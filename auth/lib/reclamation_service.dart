@@ -9,7 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 // Cette classe centralise toutes les opérations liées aux réclamations dans Supabase.
 
 // Les pages Flutter (home_page.dart, formulaire, etc.) appellent les méthodes de cette
-// classe au lieud'effectuer directement des requêtes SQL.
+// classe au lieu d'effectuer directement des requêtes SQL.
 
 // IMPORTANT : Les protections réelles restent dans
 // Supabase (RLS, permissions, triggers et Storage policies).
