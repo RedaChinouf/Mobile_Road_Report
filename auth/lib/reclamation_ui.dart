@@ -11,12 +11,28 @@ class CategorieReclamation {
 
 // Les 7 catégories (codes SANS accents, identiques à ceux du SQL).
 const List<CategorieReclamation> kCategories = [
-  CategorieReclamation('tampon_manquant','Tampon manquant',Icons.blur_circular,),
-  CategorieReclamation('tranchee','Nids de poule',Icons.circle_outlined,),
+  CategorieReclamation(
+    'tampon_manquant',
+    'Tampon manquant',
+    Icons.blur_circular,
+  ),
+  CategorieReclamation('tranchee', 'Nids de poule', Icons.circle_outlined),
   CategorieReclamation('chute_arbre', 'Chute d\'arbre', Icons.park),
-  CategorieReclamation('chaussee_degradee','Chaussée dégradée',Icons.add_road,),
-  CategorieReclamation('panne_eclairage','Panne d\'éclairage',Icons.lightbulb_outline, ),
-  CategorieReclamation('feu_rouge_en_panne','Feu rouge en panne',Icons.traffic,),
+  CategorieReclamation(
+    'chaussee_degradee',
+    'Chaussée dégradée',
+    Icons.add_road,
+  ),
+  CategorieReclamation(
+    'panne_eclairage',
+    'Panne d\'éclairage',
+    Icons.lightbulb_outline,
+  ),
+  CategorieReclamation(
+    'feu_rouge_en_panne',
+    'Feu rouge en panne',
+    Icons.traffic,
+  ),
   CategorieReclamation('autre', 'Autre', Icons.report_problem_outlined),
 ];
 
@@ -65,6 +81,17 @@ Widget buildStatutBadge(String? statut) {
     backgroundColor: couleurStatut(statut),
     visualDensity: VisualDensity.compact,
   );
+}
+
+/// Formate une date Supabase pour un affichage localisé simple.
+String formaterDate(dynamic valeur) {
+  final date = DateTime.tryParse(valeur?.toString() ?? '');
+  if (date == null) return 'Date inconnue';
+
+  final locale = date.toLocal();
+  final jour = locale.day.toString().padLeft(2, '0');
+  final mois = locale.month.toString().padLeft(2, '0');
+  return '$jour/$mois/${locale.year}';
 }
 
 /// Texte affiché pour le niveau de danger (bas / moyen / haut).
