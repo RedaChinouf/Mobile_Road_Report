@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -31,6 +31,7 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  // Valider les deux champs et bloquer les doubles envois pendant la connexion.
   Future<void> _login() async {
     if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
@@ -43,19 +44,18 @@ class _LoginPageState extends State<LoginPage> {
         password: _passwordController.text,
       );
 
+      // Seul le choix de mémorisation est conservé dans les préférences.
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('rememberMe', _rememberMe);
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Connexion valide ✅')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Connexion valide ✅')));
 
-      Navigator.pushReplacement(
+      Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(
-          builder: (context) => const HomePage(),
-        ),
+        MaterialPageRoute(builder: (_) => const HomePage()),
+        (route) => false,
       );
     } on AuthException {
       if (!mounted) return;
@@ -132,16 +132,11 @@ class _LoginPageState extends State<LoginPage> {
       body: SafeArea(
         child: Column(
           children: [
-            // ---------- Dark header ----------
+            // En-tête de l’application.
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
               child: Column(
                 children: [
-                  Image(
-                    image: AssetImage('assets/images/logo.png'),
-                    height: 110,
-                  ),
-                  SizedBox(height: 6),
                   Text.rich(
                     TextSpan(
                       style: TextStyle(
@@ -169,7 +164,7 @@ class _LoginPageState extends State<LoginPage> {
               ),
             ),
 
-            // ---------- White form area ----------
+            // Formulaire défilant lorsque le clavier est ouvert.
             Expanded(
               child: Container(
                 width: double.infinity,
@@ -187,7 +182,7 @@ class _LoginPageState extends State<LoginPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // ----- Email -----
+                        // Adresse électronique
                         _label('Email'),
                         TextFormField(
                           controller: _emailController,
@@ -201,7 +196,7 @@ class _LoginPageState extends State<LoginPage> {
                               return "L'email est obligatoire";
                             }
                             final emailPattern = RegExp(
-                              r'^[\w\.\-]+@[\w\-]+(\.[\w\-]+)+$',
+                              r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
                             );
                             if (!emailPattern.hasMatch(value.trim())) {
                               return "Format d'e-mail invalide";
@@ -282,7 +277,7 @@ class _LoginPageState extends State<LoginPage> {
 
                         const SizedBox(height: 16),
 
-                        // ----- Button: Se connecter -----
+                        // Bouton de connexion
                         SizedBox(
                           width: double.infinity,
                           height: 56,
@@ -327,20 +322,24 @@ class _LoginPageState extends State<LoginPage> {
 
                         const SizedBox(height: 16),
 
-                        // ----- Navigation: Pas encore de compte ? -----
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        // Accès au formulaire d’inscription.
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             const Text('Pas encore de compte ?'),
                             TextButton(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => const SignUpPage(),
-                                  ),
-                                );
-                              },
+                              onPressed: _isLoading
+                                  ? null
+                                  : () {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (context) =>
+                                              const SignUpPage(),
+                                        ),
+                                      );
+                                    },
                               child: const Text(
                                 'Créer un compte',
                                 style: TextStyle(

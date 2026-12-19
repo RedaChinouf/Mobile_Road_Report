@@ -1,11 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_colors.dart';
 import 'home_page.dart';
 import 'login_page.dart';
-
-export 'app_colors.dart';
 
 class SignUpPage extends StatefulWidget {
   const SignUpPage({super.key});
@@ -39,6 +37,7 @@ class _SignUpPageState extends State<SignUpPage> {
     super.dispose();
   }
 
+  // Ces clés sont celles que Supabase utilise pour constituer le profil client.
   Future<void> signUp() async {
     if (_isSubmitting) return;
     setState(() => _isSubmitting = true);
@@ -55,6 +54,8 @@ class _SignUpPageState extends State<SignUpPage> {
       );
 
       if (!mounted) return;
+      // Selon la configuration de Supabase, la confirmation par e-mail
+      // peut être nécessaire avant la première connexion.
       if (response.session != null) {
         Navigator.pushAndRemoveUntil(
           context,
@@ -64,13 +65,12 @@ class _SignUpPageState extends State<SignUpPage> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Compte créé ! Vérifiez votre e-mail pour confirmer.'),
+            content: Text(
+              'Compte créé ! Vérifiez votre e-mail pour confirmer.',
+            ),
           ),
         );
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const LoginPage()),
-        );
+        _retourConnexion();
       }
     } on AuthException catch (error) {
       if (!mounted) return;
@@ -92,6 +92,18 @@ class _SignUpPageState extends State<SignUpPage> {
     }
   }
 
+  void _retourConnexion() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      navigator.pushReplacement(
+        MaterialPageRoute(builder: (_) => const LoginPage()),
+      );
+    }
+  }
+
+  // Conserver le format jour/mois/année attendu par les deux formulaires.
   Future<void> _pickBirthDate() async {
     final pickedDate = await showDatePicker(
       context: context,
@@ -100,7 +112,7 @@ class _SignUpPageState extends State<SignUpPage> {
       lastDate: DateTime.now(),
     );
 
-    if (pickedDate != null) {
+    if (mounted && pickedDate != null) {
       setState(() {
         _selectedBirthDate = pickedDate;
         final day = pickedDate.day.toString().padLeft(2, '0');
@@ -121,6 +133,7 @@ class _SignUpPageState extends State<SignUpPage> {
     }
   }
 
+  // L’acceptation depuis la fenêtre met aussi à jour la case du formulaire.
   void _showTerms() {
     showModalBottomSheet(
       context: context,
@@ -248,11 +261,6 @@ class _SignUpPageState extends State<SignUpPage> {
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Column(
                 children: [
-                  Image(
-                    image: AssetImage('assets/images/logo.png'),
-                    height: 110,
-                  ),
-                  SizedBox(height: 6),
                   Text.rich(
                     TextSpan(
                       style: TextStyle(
@@ -355,7 +363,7 @@ class _SignUpPageState extends State<SignUpPage> {
                               return "L'adresse e-mail est obligatoire";
                             }
                             final emailPattern = RegExp(
-                              r'^[\w\.\-]+@[\w\-]+(\.[\w\-]+)+$',
+                              r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
                             );
                             if (!emailPattern.hasMatch(value.trim())) {
                               return "Format d'e-mail invalide";
@@ -464,19 +472,15 @@ class _SignUpPageState extends State<SignUpPage> {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             const Text('Déjà un compte ?'),
                             TextButton(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => const LoginPage(),
-                                  ),
-                                );
-                              },
+                              onPressed: _isSubmitting
+                                  ? null
+                                  : _retourConnexion,
                               child: const Text(
                                 'Se connecter',
                                 style: TextStyle(

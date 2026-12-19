@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -6,7 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'home_page.dart';
 import 'login_page.dart';
 
-void main() async {
+/// Initialise les services avant de choisir l’écran de départ.
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Supabase.initialize(
@@ -18,6 +19,7 @@ void main() async {
     "pk.eyJ1IjoiYXltYW5ldGFiaWJpYTMwIiwiYSI6ImNtd3h6MWg5NTA1bXoyenM3MnM3NzMxejAifQ.xzAy6qV2Wl0gS7GgIoglhg",
   );
 
+  // Une session enregistrée ne suffit pas si la mémorisation est désactivée.
   final prefs = await SharedPreferences.getInstance();
   final rememberMe = prefs.getBool('rememberMe') ?? false;
   final session = Supabase.instance.client.auth.currentSession;
@@ -32,10 +34,5 @@ void main() async {
     firstPage = const LoginPage();
   }
 
-  runApp(
-    MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: firstPage,
-    ),
-  );
+  runApp(MaterialApp(debugShowCheckedModeBanner: false, home: firstPage));
 }

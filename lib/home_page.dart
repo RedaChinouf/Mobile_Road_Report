@@ -2,20 +2,22 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_colors.dart';
 import 'login_page.dart';
+import 'my_reclamations_page.dart';
 import 'new_reclamation_page.dart';
+import 'profile_page.dart';
 import 'reclamation_detail_sheet.dart';
 import 'reclamation_service.dart';
 import 'reclamation_ui.dart';
 import 'reclamation_utils.dart';
 
+/// Conserve la carte, les signalements et le profil dans trois onglets.
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -28,6 +30,11 @@ class _HomePageState extends State<HomePage> {
   bool _isLoggingOut = false;
   bool _isLoadingAlerts = true;
   bool _isEmploye = false;
+  bool _roleConnu = false;
+  bool _demandeSuivi = false;
+  bool _ficheOuverte = false;
+  Cancelable? _ecouteMarqueurs;
+  Future<void> _rendu = Future<void>.value();
   bool _isLocating = false;
   bool _isFollowingLocation = false;
   double? _locationAccuracyMeters;
@@ -54,6 +61,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _ecouteMarqueurs?.cancel();
     _positionSubscription?.cancel();
     _renderVersion++;
     mapboxMap = null;
@@ -62,26 +70,42 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
+  // Une seule lecture alimente la carte, la liste filtrable et les statistiques.
   Future<void> _loadInitialData() async {
+    if (!mounted) return;
     setState(() => _isLoadingAlerts = true);
     try {
       final bool isEmp = await ReclamationService.estEmploye();
       final List<Map<String, dynamic>> records = isEmp
           ? await ReclamationService.lireToutesReclamations()
           : await ReclamationService.lireMesReclamations();
-      final profile = isEmp ? null : await ReclamationService.lireProfilClient();
+      Map<String, dynamic>? profile;
+      if (!isEmp) {
+        // L’absence du profil ne doit pas empêcher l’ouverture de la carte.
+        try {
+          profile = await ReclamationService.lireProfilClient();
+        } catch (e) {
+          profile = _clientProfile;
+          debugPrint('Lecture du profil impossible : $e');
+        }
+      }
 
       if (!mounted) return;
       setState(() {
         _isEmploye = isEmp;
+        _roleConnu = true;
         _allReclamations = records;
-        _filteredReclamations = records;
+        _filteredReclamations = filtrerCarte(
+          records,
+          _searchController.text,
+          employe: isEmp,
+        );
         _clientProfile = profile;
         _isLoadingAlerts = false;
       });
       await _renderMarkers(flyToFirst: true);
     } catch (e) {
-      debugPrint('Supabase load error: $e');
+      debugPrint('Erreur de chargement Supabase : $e');
       if (!mounted) return;
       setState(() => _isLoadingAlerts = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -90,6 +114,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  // Effacer aussi le choix de mémorisation pour le prochain démarrage.
   Future<void> logout() async {
     if (_isLoggingOut) return;
     setState(() => _isLoggingOut = true);
@@ -106,11 +131,11 @@ class _HomePageState extends State<HomePage> {
         (route) => false,
       );
     } catch (e) {
-      debugPrint('Logout error: $e');
+      debugPrint('Erreur de déconnexion : $e');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to log out: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Échec de la déconnexion : $e')));
     } finally {
       if (mounted) {
         setState(() => _isLoggingOut = false);
@@ -119,6 +144,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _onMapCreated(MapboxMap controller) async {
+    _ecouteMarqueurs?.cancel();
+    _renderVersion++;
+    _annotationManager = null;
     mapboxMap = controller;
 
     try {
@@ -126,10 +154,13 @@ class _HomePageState extends State<HomePage> {
         ScaleBarSettings(enabled: false),
       );
 
-      _annotationManager =
-          await controller.annotations.createPointAnnotationManager();
+      final manager = await controller.annotations
+          .createPointAnnotationManager();
+      if (!mounted || mapboxMap != controller) return;
+      _annotationManager = manager;
 
-      _annotationManager!.tapEvents(
+      // Conserver le lien entre l’identifiant Mapbox et les fiches à ouvrir.
+      _ecouteMarqueurs = manager.tapEvents(
         onTap: (PointAnnotation annotation) {
           final groupe = _groupesParMarqueur[annotation.id];
           if (groupe != null && mounted) {
@@ -140,46 +171,61 @@ class _HomePageState extends State<HomePage> {
 
       await _renderMarkers(flyToFirst: true);
     } catch (e) {
-      debugPrint('Mapbox setup error: $e');
+      debugPrint('Initialisation de Mapbox impossible : $e');
     }
   }
 
   Future<void> _openMarkerWindow(List<Map<String, dynamic>> groupe) async {
-    final bool? updated = await afficherResumeReclamations(
-      context,
-      groupe,
-      modeEmploye: _isEmploye,
-    );
-    if (updated == true) {
-      await _loadInitialData();
+    if (_ficheOuverte || !mounted || groupe.isEmpty) return;
+    _ficheOuverte = true;
+    try {
+      final updated = await afficherResumeReclamations(
+        context,
+        groupe,
+        modeEmploye: _isEmploye,
+      );
+      if (updated == true && mounted) await _loadInitialData();
+    } finally {
+      _ficheOuverte = false;
     }
   }
 
-  Future<void> _renderMarkers({bool flyToFirst = false}) async {
+  /// Sérialiser les effacements et les créations pour empêcher un ancien
+  /// résultat de recherche de déposer un repère après le suivant.
+  Future<void> _renderMarkers({bool flyToFirst = false}) {
+    final version = ++_renderVersion;
+    _rendu = _rendu.then((_) async {
+      if (!mounted || version != _renderVersion) return;
+      try {
+        await _dessinerMarqueurs(version, flyToFirst);
+      } catch (e) {
+        debugPrint('Affichage des repères impossible : $e');
+      }
+    });
+    return _rendu;
+  }
+
+  Future<void> _dessinerMarqueurs(int version, bool flyToFirst) async {
     final manager = _annotationManager;
     if (manager == null) return;
 
-    final int version = ++_renderVersion;
     await manager.deleteAll();
+    if (!mounted || version != _renderVersion) return;
     _groupesParMarqueur.clear();
 
     final List<List<Map<String, dynamic>>> groupes = _isEmploye
         ? grouperReclamations(_filteredReclamations)
-        : _filteredReclamations.map((r) => [r]).toList();
+        : _filteredReclamations.where(positionValide).map((r) => [r]).toList();
 
     for (var index = 0; index < groupes.length; index++) {
       if (!mounted || version != _renderVersion) return;
       final groupe = groupes[index];
       if (groupe.isEmpty) continue;
       final premier = groupe.first;
-      final latitude = premier['latitude'];
-      final longitude = premier['longitude'];
-      if (latitude is! num || longitude is! num) continue;
-      final double lat = latitude.toDouble();
-      final double lng = longitude.toDouble();
-      if (!lat.isFinite || !lng.isFinite || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
-      final String catCode = (premier['categorie'] as String?) ?? 'autre';
-      final String statut = (premier['statut'] as String?) ?? 'inprogress';
+      final lat = lireNombre(premier['latitude'])!;
+      final lng = lireNombre(premier['longitude'])!;
+      final catCode = premier['categorie']?.toString() ?? 'autre';
+      final statut = premier['statut']?.toString() ?? 'inprogress';
 
       final Uint8List pinPng = await _MarkerIconCache.getPinBytes(
         categorieCode: catCode,
@@ -197,37 +243,36 @@ class _HomePageState extends State<HomePage> {
           iconAnchor: IconAnchor.BOTTOM,
         ),
       );
+      if (!mounted || version != _renderVersion) return;
       _groupesParMarqueur[annotation.id] = groupe;
 
-      // Laisse Flutter traiter les frames pendant l'ajout de grandes séries.
+      // Laisse Flutter afficher les images pendant l'ajout de grandes séries.
       if (index > 0 && index % 20 == 0) {
         await Future<void>.delayed(Duration.zero);
       }
     }
 
-    if (flyToFirst && groupes.isNotEmpty && version == _renderVersion) {
-      // Cherche le premier point valide pour éviter un cast invalide.
-      for (final groupe in groupes) {
-        if (groupe.isEmpty) continue;
-        final lat = groupe.first['latitude'];
-        final lng = groupe.first['longitude'];
-        if (lat is num && lng is num && lat.toDouble().isFinite &&
-            lng.toDouble().isFinite && lat >= -90 && lat <= 90 &&
-            lng >= -180 && lng <= 180) {
-          await _flyToLocation(lat.toDouble(), lng.toDouble(), zoom: 13.5);
-          break;
-        }
-      }
+    if (flyToFirst && !_isFollowingLocation && version == _renderVersion) {
+      final cible = cibleCarte(_filteredReclamations);
+      if (cible == null) return;
+      await _flyToLocation(
+        lireNombre(cible['latitude'])!,
+        lireNombre(cible['longitude'])!,
+        zoom: cible['statut'] == ReclamationService.statutResolu ? 13.5 : 15,
+      );
     }
   }
 
+  /// Localisation ponctuelle avec cercle de précision sur la carte.
   Future<void> _locateMe() async {
     if (_isLocating) return;
 
     final map = mapboxMap;
     if (map == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('La carte est encore en cours de chargement.')),
+        const SnackBar(
+          content: Text('La carte est encore en cours de chargement.'),
+        ),
       );
       return;
     }
@@ -235,61 +280,7 @@ class _HomePageState extends State<HomePage> {
     setState(() => _isLocating = true);
 
     try {
-      final bool serviceEnabled =
-          await geo.Geolocator.isLocationServiceEnabled();
-
-      if (!serviceEnabled) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Activez le GPS pour vous localiser.'),
-            action: SnackBarAction(
-              label: 'Paramètres',
-              onPressed: () {
-                geo.Geolocator.openLocationSettings();
-              },
-            ),
-          ),
-        );
-        return;
-      }
-
-      geo.LocationPermission permission =
-          await geo.Geolocator.checkPermission();
-
-      if (permission == geo.LocationPermission.denied) {
-        permission = await geo.Geolocator.requestPermission();
-      }
-
-      final bool permissionGranted =
-          permission == geo.LocationPermission.whileInUse ||
-          permission == geo.LocationPermission.always;
-
-      if (!permissionGranted) {
-        if (!mounted) return;
-
-        final bool permanentlyDenied =
-            permission == geo.LocationPermission.deniedForever;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              permanentlyDenied
-                  ? 'Autorisez la localisation dans les paramètres de l’application.'
-                  : 'L’autorisation de localisation est nécessaire.',
-            ),
-            action: permanentlyDenied
-                ? SnackBarAction(
-                    label: 'Paramètres',
-                    onPressed: () {
-                      geo.Geolocator.openAppSettings();
-                    },
-                  )
-                : null,
-          ),
-        );
-        return;
-      }
+      if (!await _ensureLocationPermission() || !mounted) return;
 
       final position = await geo.Geolocator.getCurrentPosition(
         locationSettings: const geo.LocationSettings(
@@ -310,11 +301,7 @@ class _HomePageState extends State<HomePage> {
         ),
       );
 
-      await _flyToLocation(
-        position.latitude,
-        position.longitude,
-        zoom: 16.0,
-      );
+      await _flyToLocation(position.latitude, position.longitude, zoom: 16.0);
     } on TimeoutException {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -325,7 +312,7 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     } catch (e, stackTrace) {
-      debugPrint('Location error: $e');
+      debugPrint('Erreur de localisation : $e');
       debugPrintStack(stackTrace: stackTrace);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -359,15 +346,19 @@ class _HomePageState extends State<HomePage> {
     if (permission == geo.LocationPermission.denied) {
       permission = await geo.Geolocator.requestPermission();
     }
-    final granted = permission == geo.LocationPermission.whileInUse ||
+    final granted =
+        permission == geo.LocationPermission.whileInUse ||
         permission == geo.LocationPermission.always;
     if (!granted && mounted) {
-      final permanentlyDenied = permission == geo.LocationPermission.deniedForever;
+      final permanentlyDenied =
+          permission == geo.LocationPermission.deniedForever;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(permanentlyDenied
-              ? 'Autorisez la localisation dans les paramètres de l’application.'
-              : 'L’autorisation de localisation est nécessaire.'),
+          content: Text(
+            permanentlyDenied
+                ? 'Autorisez la localisation dans les paramètres de l’application.'
+                : 'L’autorisation de localisation est nécessaire.',
+          ),
           action: permanentlyDenied
               ? SnackBarAction(
                   label: 'Paramètres',
@@ -380,49 +371,71 @@ class _HomePageState extends State<HomePage> {
     return granted;
   }
 
+  /// Le suivi GPS recentre la carte à chaque déplacement de dix mètres.
   Future<void> _toggleFollowLocation() async {
+    if (_demandeSuivi || _isLocating) return;
     if (_isFollowingLocation) {
-      await _positionSubscription?.cancel();
+      setState(() => _isFollowingLocation = false);
+      final abonnement = _positionSubscription;
       _positionSubscription = null;
-      if (mounted) setState(() => _isFollowingLocation = false);
+      await abonnement?.cancel();
       return;
     }
-
-    if (mapboxMap == null || !await _ensureLocationPermission()) return;
-    if (!mounted) return;
-
-    setState(() => _isFollowingLocation = true);
-    const settings = geo.LocationSettings(
-      accuracy: geo.LocationAccuracy.high,
-      distanceFilter: 10,
-    );
-
-    _positionSubscription = geo.Geolocator.getPositionStream(
-      locationSettings: settings,
-    ).listen(
-      (position) async {
-        if (!mounted || !_isFollowingLocation) return;
-        setState(() => _locationAccuracyMeters = position.accuracy);
-        try {
-          await _flyToLocation(
-            position.latitude,
-            position.longitude,
-            zoom: 16,
-            durationMs: 350,
+    final map = mapboxMap;
+    if (map == null) return;
+    setState(() => _demandeSuivi = true);
+    try {
+      if (!await _ensureLocationPermission() || !mounted || mapboxMap != map) {
+        return;
+      }
+      await map.location.updateSettings(
+        LocationComponentSettings(
+          enabled: true,
+          pulsingEnabled: true,
+          showAccuracyRing: true,
+        ),
+      );
+      if (!mounted || mapboxMap != map) return;
+      setState(() => _isFollowingLocation = true);
+      const settings = geo.LocationSettings(
+        accuracy: geo.LocationAccuracy.high,
+        distanceFilter: 10,
+      );
+      _positionSubscription =
+          geo.Geolocator.getPositionStream(locationSettings: settings).listen(
+            (position) async {
+              if (!mounted || !_isFollowingLocation) return;
+              setState(() => _locationAccuracyMeters = position.accuracy);
+              try {
+                await _flyToLocation(
+                  position.latitude,
+                  position.longitude,
+                  zoom: 16,
+                  durationMs: 350,
+                );
+              } catch (e) {
+                debugPrint('Erreur de suivi sur la carte : $e');
+              }
+            },
+            cancelOnError: true,
+            onError: _erreurSuivi,
+            onDone: () {
+              if (mounted) setState(() => _isFollowingLocation = false);
+            },
           );
-        } catch (e) {
-          debugPrint('Follow location camera error: $e');
-        }
-      },
-      onError: (Object error) {
-        debugPrint('Follow location stream error: $error');
-        if (!mounted) return;
-        setState(() => _isFollowingLocation = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Suivi GPS interrompu.')),
-        );
-      },
-    );
+    } catch (e) {
+      _erreurSuivi(e);
+    } finally {
+      if (mounted) setState(() => _demandeSuivi = false);
+    }
+  }
+
+  void _erreurSuivi(Object erreur) {
+    debugPrint('Erreur du suivi GPS : $erreur');
+    if (!mounted) return;
+    setState(() => _isFollowingLocation = false);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Suivi GPS interrompu.')));
   }
 
   Future<void> _flyToLocation(
@@ -440,30 +453,54 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  void _onSearchSubmitted(String query) {
+  // Filtrer après une courte pause. Seule la validation au clavier
+  // déclenche un recentrage, pour ne pas animer la carte à chaque touche.
+  void _onSearchSubmitted(String query, {bool centrer = false}) {
     _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+    void appliquer() {
       if (!mounted) return;
-      final trimmed = query.trim().toLowerCase();
-      setState(() {
-        if (trimmed.isEmpty) {
-          _filteredReclamations = _allReclamations;
-        } else {
-          _filteredReclamations = _allReclamations.where((r) {
-            final rue = (r['route_name'] ?? '').toString().toLowerCase();
-            final cat = categorieParCode(r['categorie']).libelle.toLowerCase();
-            final stat = libelleStatut(r['statut'] as String?).toLowerCase();
-            return rue.contains(trimmed) ||
-                cat.contains(trimmed) ||
-                stat.contains(trimmed);
-          }).toList();
-        }
-      });
+      _filteredReclamations = filtrerCarte(
+        _allReclamations,
+        query,
+        employe: _isEmploye,
+      );
+      _renderMarkers(flyToFirst: centrer);
+    }
 
-      // Ne déplace pas la caméra à chaque frappe : cela provoquait
-      // des animations concurrentes et des saccades sur la carte.
-      _renderMarkers(flyToFirst: false);
-    });
+    if (centrer) {
+      appliquer();
+    } else {
+      _searchDebounce = Timer(const Duration(milliseconds: 300), appliquer);
+    }
+  }
+
+  /// L’ouverture depuis la liste vise une fiche précise, même si son
+  /// repère est habituellement regroupé ou si une recherche la masquait.
+  Future<void> _ouvrirDepuisListe(Map<String, dynamic> item) async {
+    if (positionValide(item)) {
+      _searchDebounce?.cancel();
+      final refuse =
+          _isEmploye && item['statut'] == ReclamationService.statutRefuse;
+      _searchController.text = refuse
+          ? libelleCourtStatut(ReclamationService.statutRefuse)
+          : '';
+      _filteredReclamations = filtrerCarte(
+        _allReclamations,
+        _searchController.text,
+        employe: _isEmploye,
+      );
+      setState(() => _selectedIndex = 0);
+      _renderMarkers();
+      try {
+        await _flyToLocation(
+          lireNombre(item['latitude'])!,
+          lireNombre(item['longitude'])!,
+        );
+      } catch (e) {
+        debugPrint('Recentrage impossible : $e');
+      }
+    }
+    if (mounted) await _openMarkerWindow([item]);
   }
 
   Future<void> _openCreateAlert() async {
@@ -471,7 +508,9 @@ class _HomePageState extends State<HomePage> {
       context,
       MaterialPageRoute(builder: (_) => const NewReclamationPage()),
     );
-    if (created == true) {
+    if (created == true && mounted) {
+      _searchDebounce?.cancel();
+      _searchController.clear();
       await _loadInitialData();
     }
   }
@@ -479,17 +518,14 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final List<Widget> pages = [
-      // Tab 0: Full-Screen Map + Floating Glass Search Bar
+      // Carte centrée initialement sur Oujda, avec recherche et commandes GPS.
       Stack(
         children: [
           MapWidget(
             key: const ValueKey("mapwidget"),
             viewport: CameraViewportState(
               center: Point(
-                coordinates: Position(
-                  -1.898986,
-                  34.655947694377964,
-                ),
+                coordinates: Position(-1.898986, 34.655947694377964),
               ),
               zoom: 12.0,
             ),
@@ -519,7 +555,7 @@ class _HomePageState extends State<HomePage> {
                   tooltip: 'Me localiser',
                   backgroundColor: Colors.white.withValues(alpha: 0.92),
                   foregroundColor: darkBlue,
-                  onPressed: _isLocating ? null : _locateMe,
+                  onPressed: _isLocating || _demandeSuivi ? null : _locateMe,
                   child: _isLocating
                       ? const SizedBox(
                           width: 18,
@@ -534,24 +570,39 @@ class _HomePageState extends State<HomePage> {
                   tooltip: _isFollowingLocation
                       ? 'Arrêter le suivi GPS'
                       : 'Suivre mes déplacements',
-                  backgroundColor: _isFollowingLocation ? darkBlue : Colors.white.withValues(alpha: 0.92),
-                  foregroundColor: _isFollowingLocation ? Colors.white : darkBlue,
-                  onPressed: _toggleFollowLocation,
-                  child: Icon(_isFollowingLocation
-                      ? Icons.navigation_rounded
-                      : Icons.near_me_outlined),
+                  backgroundColor: _isFollowingLocation
+                      ? darkBlue
+                      : Colors.white.withValues(alpha: 0.92),
+                  foregroundColor: _isFollowingLocation
+                      ? Colors.white
+                      : darkBlue,
+                  onPressed: _isLocating || _demandeSuivi
+                      ? null
+                      : _toggleFollowLocation,
+                  child: Icon(
+                    _isFollowingLocation
+                        ? Icons.navigation_rounded
+                        : Icons.near_me_outlined,
+                  ),
                 ),
                 if (_locationAccuracyMeters != null) ...[
                   const SizedBox(height: 6),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.94),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
                       '± ${_locationAccuracyMeters!.round()} m',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: darkBlue),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: darkBlue,
+                      ),
                     ),
                   ),
                 ],
@@ -569,7 +620,7 @@ class _HomePageState extends State<HomePage> {
                         )
                       : const Icon(Icons.refresh_rounded),
                 ),
-                if (!_isEmploye) ...[
+                if (_roleConnu && !_isEmploye && !_isLoadingAlerts) ...[
                   const SizedBox(height: 10),
                   FloatingActionButton(
                     heroTag: 'add_alert',
@@ -585,164 +636,21 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
 
-      // Tab 1: Road Alerts
-      SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    _isEmploye ? 'Tous les signalements' : 'Mes signalements',
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: darkBlue,
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: _loadInitialData,
-                    icon: const Icon(Icons.refresh_rounded, color: darkBlue),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: _isLoadingAlerts
-                    ? const Center(child: CircularProgressIndicator())
-                    : _allReclamations.isEmpty
-                        ? Center(
-                            child: Text(
-                              'Aucun signalement enregistré.',
-                              style: TextStyle(
-                                color: Colors.black.withValues(alpha: 0.55),
-                              ),
-                            ),
-                          )
-                        : RefreshIndicator(
-                            onRefresh: _loadInitialData,
-                            child: ListView.separated(
-                              padding: const EdgeInsets.only(bottom: 120),
-                              itemCount: _allReclamations.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 10),
-                              itemBuilder: (context, index) {
-                                final item = _allReclamations[index];
-                                final cat = categorieParCode(item['categorie']);
-                                final statut = item['statut'] as String?;
-                                return Card(
-                                  elevation: 1,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  child: ListTile(
-                                    onTap: () async {
-                                      setState(() => _selectedIndex = 0);
-                                      await _flyToLocation(
-                                        (item['latitude'] as num).toDouble(),
-                                        (item['longitude'] as num).toDouble(),
-                                      );
-                                      if (mounted) _openMarkerWindow([item]);
-                                    },
-                                    leading: CircleAvatar(
-                                      backgroundColor: couleurStatut(statut)
-                                          .withValues(alpha: 0.14),
-                                      child: Icon(
-                                        cat.icone,
-                                        color: couleurStatut(statut),
-                                      ),
-                                    ),
-                                    title: Text(
-                                      cat.libelle,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: darkBlue,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      '${item['route_name']} · '
-                                      '${formaterDate(item['date_reclamation'])}',
-                                    ),
-                                    trailing: buildStatutBadge(statut),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-              ),
-            ],
-          ),
-        ),
+      // Les filtres de liste sont indépendants de la recherche sur la carte.
+      MyReclamationsPage(
+        isEmploye: _isEmploye,
+        isLoading: _isLoadingAlerts,
+        reclamations: _allReclamations,
+        onRefresh: _loadInitialData,
+        onSelectReclamation: _ouvrirDepuisListe,
       ),
 
-      // Tab 2: Profile
-      SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const CircleAvatar(
-                  radius: 36,
-                  backgroundColor: darkBlue,
-                  child: Icon(
-                    Icons.person_rounded,
-                    size: 40,
-                    color: amber,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  _clientProfile != null
-                      ? '${_clientProfile!['prenom'] ?? ''} ${_clientProfile!['nom'] ?? ''}'
-                          .trim()
-                      : (_isEmploye ? 'Agent RoadAlert' : 'Citoyen RoadAlert'),
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: darkBlue,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  Supabase.instance.client.auth.currentUser?.email ?? '',
-                  style: TextStyle(color: Colors.black.withValues(alpha: 0.6)),
-                ),
-                const SizedBox(height: 24),
-                ElevatedButton.icon(
-                  onPressed: _isLoggingOut ? null : logout,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: darkBlue,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 14,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  icon: _isLoggingOut
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.logout),
-                  label: Text(_isLoggingOut ? 'Logging out...' : 'Logout'),
-                ),
-              ],
-            ),
-          ),
-        ),
+      ProfilePage(
+        isEmploye: _isEmploye,
+        clientProfile: _clientProfile,
+        isLoggingOut: _isLoggingOut,
+        reclamations: _allReclamations,
+        onLogout: logout,
       ),
     ];
 
@@ -750,10 +658,7 @@ class _HomePageState extends State<HomePage> {
       extendBody: true,
       extendBodyBehindAppBar: true,
       resizeToAvoidBottomInset: false,
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: pages,
-      ),
+      body: IndexedStack(index: _selectedIndex, children: pages),
       bottomNavigationBar: _buildGlassNavBar(),
     );
   }
@@ -766,14 +671,14 @@ class _HomePageState extends State<HomePage> {
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
       ),
-      child: const Row(
-        mainAxisSize: MainAxisSize.min,
+      child: const Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        runSpacing: 4,
         children: [
-          _LegendDot(color: ui.Color.fromARGB(255, 255, 6, 2), label: 'Non approuvée'),
-          SizedBox(width: 12),
+          _LegendDot(color: statusNotApprovedRed, label: 'Refusée'),
           _LegendDot(color: statusInProgressAmber, label: 'En cours'),
-          SizedBox(width: 12),
-          _LegendDot(color: ui.Color.fromARGB(255, 3, 189, 12), label: 'Terminée'),
+          _LegendDot(color: statusFinishedGreen, label: 'Terminée'),
         ],
       ),
     );
@@ -826,7 +731,7 @@ class _HomePageState extends State<HomePage> {
                     controller: _searchController,
                     onSubmitted: (q) {
                       FocusScope.of(context).unfocus();
-                      _onSearchSubmitted(q);
+                      _onSearchSubmitted(q, centrer: true);
                     },
                     onChanged: _onSearchSubmitted,
                     textInputAction: TextInputAction.search,
@@ -836,7 +741,7 @@ class _HomePageState extends State<HomePage> {
                       fontWeight: FontWeight.w500,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Search city, street, or alert...',
+                      hintText: 'Rechercher une rue, catégorie ou statut…',
                       hintStyle: TextStyle(
                         color: Colors.black.withValues(alpha: 0.45),
                         fontSize: 15,
@@ -915,19 +820,19 @@ class _HomePageState extends State<HomePage> {
                       index: 0,
                       icon: Icons.map_outlined,
                       selectedIcon: Icons.map_rounded,
-                      label: 'Map',
+                      label: 'Carte',
                     ),
                     _buildNavItem(
                       index: 1,
                       icon: Icons.warning_amber_rounded,
                       selectedIcon: Icons.warning_rounded,
-                      label: 'Alerts',
+                      label: 'Alertes',
                     ),
                     _buildNavItem(
                       index: 2,
                       icon: Icons.person_outline_rounded,
                       selectedIcon: Icons.person_rounded,
-                      label: 'Profile',
+                      label: 'Profil',
                     ),
                   ],
                 ),
@@ -952,6 +857,7 @@ class _HomePageState extends State<HomePage> {
     return GestureDetector(
       onTap: () {
         if (_selectedIndex == index) return;
+        FocusScope.of(context).unfocus();
         setState(() {
           _selectedIndex = index;
         });
@@ -973,12 +879,18 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? activeColor : inactiveColor,
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: isSelected ? activeColor : inactiveColor,
+                    fontSize: 12,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 4),
@@ -1028,6 +940,7 @@ class _LegendDot extends StatelessWidget {
   }
 }
 
+/// Réutiliser les images des repères de même catégorie, statut et effectif.
 class _MarkerIconCache {
   static final Map<String, Uint8List> _cache = {};
 
@@ -1076,8 +989,16 @@ class _MarkerIconCache {
       ..close();
     canvas.drawPath(pointer, Paint()..color = Colors.white);
 
-    canvas.drawCircle(circleCenter, circleRadius, Paint()..color = Colors.white);
-    canvas.drawCircle(circleCenter, circleRadius - 6, Paint()..color = pinColor);
+    canvas.drawCircle(
+      circleCenter,
+      circleRadius,
+      Paint()..color = Colors.white,
+    );
+    canvas.drawCircle(
+      circleCenter,
+      circleRadius - 6,
+      Paint()..color = pinColor,
+    );
 
     final iconPainter = TextPainter(
       textDirection: TextDirection.ltr,
@@ -1118,13 +1039,18 @@ class _MarkerIconCache {
         canvas,
         badgeCenter - Offset(countPainter.width / 2, countPainter.height / 2),
       );
+      countPainter.dispose();
     }
 
-    final ui.Image img = await recorder.endRecording().toImage(
-      width.toInt(),
-      height.toInt(),
-    );
-    final ByteData? data = await img.toByteData(format: ui.ImageByteFormat.png);
-    return data!.buffer.asUint8List();
+    iconPainter.dispose();
+    final picture = recorder.endRecording();
+    final ui.Image img = await picture.toImage(width.toInt(), height.toInt());
+    picture.dispose();
+    try {
+      final data = await img.toByteData(format: ui.ImageByteFormat.png);
+      return data!.buffer.asUint8List();
+    } finally {
+      img.dispose();
+    }
   }
 }

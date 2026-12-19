@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_colors.dart';
 import 'reclamation_service.dart';
@@ -31,10 +31,7 @@ Future<bool?> afficherResumeReclamations(
 }
 
 class _ResumeReclamations extends StatefulWidget {
-  const _ResumeReclamations({
-    required this.groupe,
-    required this.modeEmploye,
-  });
+  const _ResumeReclamations({required this.groupe, required this.modeEmploye});
 
   final List<Map<String, dynamic>> groupe;
   final bool modeEmploye;
@@ -45,33 +42,38 @@ class _ResumeReclamations extends StatefulWidget {
 
 class _ResumeReclamationsState extends State<_ResumeReclamations> {
   String? _statutEnCours;
-
+  int? _indexEnCours;
   bool get _enCours => _statutEnCours != null;
 
-  Future<void> _changerStatut(String nouveauStatut) async {
-    if (_enCours) return;
-
-    setState(() => _statutEnCours = nouveauStatut);
-
+  /// Un index cible une seule fiche. Sans index, la commande vise le groupe affiché.
+  Future<void> _changerStatut(String nouveauStatut, {int? index}) async {
+    if (_enCours || !widget.modeEmploye) return;
+    setState(() {
+      _statutEnCours = nouveauStatut;
+      _indexEnCours = index;
+    });
     try {
-      final ids = widget.groupe.map(_lireNumeroReclamation).toList(growable: false);
-
-      await ReclamationService.modifierStatutGroupe(
-        reclamationNrs: ids,
-        nouveauStatut: nouveauStatut,
-      );
-
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
+      if (index == null) {
+        await ReclamationService.modifierStatutGroupe(
+          reclamationNrs: widget.groupe.map(_lireNumeroReclamation).toList(),
+          nouveauStatut: nouveauStatut,
+        );
+      } else {
+        await ReclamationService.modifierStatut(
+          reclamationNr: _lireNumeroReclamation(widget.groupe[index]),
+          nouveauStatut: nouveauStatut,
+        );
+      }
+      // La carte, les compteurs et la liste se rechargent à la fermeture.
+      if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
-
-      setState(() => _statutEnCours = null);
+      setState(() {
+        _statutEnCours = null;
+        _indexEnCours = null;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Impossible de changer le statut : $error'),
-          behavior: SnackBarBehavior.floating,
-        ),
+        SnackBar(content: Text('Impossible de changer le statut : $error')),
       );
     }
   }
@@ -80,7 +82,9 @@ class _ResumeReclamationsState extends State<_ResumeReclamations> {
     final valeur = reclamation['reclamation_nr'];
 
     if (valeur is int) return valeur;
-    if (valeur is num) return valeur.toInt();
+    if (valeur is num && valeur.isFinite && valeur == valeur.truncate()) {
+      return valeur.toInt();
+    }
 
     final numero = int.tryParse(valeur?.toString() ?? '');
     if (numero != null) return numero;
@@ -104,49 +108,61 @@ class _ResumeReclamationsState extends State<_ResumeReclamations> {
         ? hauteurDisponible
         : media.size.height;
 
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
-      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-      child: SafeArea(
-        top: false,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-          constraints: BoxConstraints(maxHeight: hauteurMaximale),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x330D1F3C),
-                blurRadius: 24,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildHandle(),
-              _buildHeader(
-                categorie: categorie,
-                couleur: statusColor,
-                nombre: nombre,
-              ),
-              const Divider(height: 18),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                  itemCount: nombre,
-                  itemBuilder: (context, index) => _DetailItem(
-                    reclamation: widget.groupe[index],
-                    numero: nombre > 1 ? index + 1 : null,
+    return PopScope(
+      canPop: !_enCours,
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+        child: SafeArea(
+          top: false,
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+            constraints: BoxConstraints(maxHeight: hauteurMaximale),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(28),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x330D1F3C),
+                  blurRadius: 24,
+                  offset: Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildHandle(),
+                _buildHeader(
+                  categorie: categorie,
+                  couleur: statusColor,
+                  nombre: nombre,
+                ),
+                const Divider(height: 18),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                    itemCount:
+                        nombre + (widget.modeEmploye && nombre > 1 ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index == nombre) {
+                        // Séparer la commande collective des commandes individuelles.
+                        return _buildActions();
+                      }
+                      return _DetailItem(
+                        reclamation: widget.groupe[index],
+                        numero: nombre > 1 ? index + 1 : null,
+                        actions: widget.modeEmploye
+                            ? _buildActions(index: index)
+                            : null,
+                      );
+                    },
                   ),
                 ),
-              ),
-              if (widget.modeEmploye) _buildActions(),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -222,87 +238,85 @@ class _ResumeReclamationsState extends State<_ResumeReclamations> {
     );
   }
 
-  Widget _buildActions() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Sur les écrans étroits, deux boutons par ligne évitent les
-          // libellés tronqués, notamment avec une taille de texte élevée.
-          final largeurBouton = constraints.maxWidth < 360
-              ? (constraints.maxWidth - 8) / 2
-              : (constraints.maxWidth - 16) / 3;
-
-          return Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              SizedBox(
-                width: largeurBouton,
-                child: _boutonStatut(
-                  libelle: 'Refuser',
-                  statut: ReclamationService.statutRefuse,
-                  couleur: statusNotApprovedRed,
-                ),
+  Widget _buildActions({int? index}) {
+    final groupe = index == null;
+    final cibles = index == null ? widget.groupe : [widget.groupe[index]];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        Text(
+          groupe
+              ? 'Modifier les ${widget.groupe.length} signalements du groupe'
+              : 'Modifier le statut',
+          style: const TextStyle(fontWeight: FontWeight.w700, color: darkBlue),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final statut in ReclamationService.statutsAutorises)
+              _boutonStatut(
+                statut: statut,
+                index: index,
+                actif: cibles.every((r) => r['statut'] == statut),
               ),
-              SizedBox(
-                width: largeurBouton,
-                child: _boutonStatut(
-                  libelle: 'En cours',
-                  statut: ReclamationService.statutEnCours,
-                  couleur: statusInProgressAmber,
-                ),
-              ),
-              SizedBox(
-                width: largeurBouton,
-                child: _boutonStatut(
-                  libelle: 'Terminé',
-                  statut: ReclamationService.statutResolu,
-                  couleur: statusFinishedGreen,
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+          ],
+        ),
+      ],
     );
   }
 
+  /// Le bouton plein désigne le statut actuel. Il reste désactivé
+  /// tant que toutes les fiches visées ont déjà ce statut.
   Widget _boutonStatut({
-    required String libelle,
     required String statut,
-    required Color couleur,
+    required bool actif,
+    int? index,
   }) {
-    final chargement = _statutEnCours == statut;
-
-    return FilledButton(
-      onPressed: _enCours ? null : () => _changerStatut(statut),
-      style: FilledButton.styleFrom(
-        backgroundColor: couleur,
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        minimumSize: const Size(0, 46),
+    final couleur = couleurStatut(statut);
+    final icone = switch (statut) {
+      ReclamationService.statutRefuse => Icons.cancel_outlined,
+      ReclamationService.statutResolu => Icons.check_circle_outline_rounded,
+      _ => Icons.autorenew_rounded,
+    };
+    final libelle = libelleCourtStatut(statut);
+    if (actif) {
+      return FilledButton.icon(
+        onPressed: null,
+        style: FilledButton.styleFrom(
+          disabledBackgroundColor: couleur,
+          disabledForegroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+        ),
+        icon: Icon(icone, size: 18),
+        label: Text(libelle),
+      );
+    }
+    final chargement = _statutEnCours == statut && _indexEnCours == index;
+    return OutlinedButton.icon(
+      onPressed: _enCours ? null : () => _changerStatut(statut, index: index),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: couleur,
+        side: BorderSide(color: couleur),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
       ),
-      child: chargement
-          ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Colors.white,
-              ),
+      icon: chargement
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : Text(
-              libelle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+          : Icon(icone, size: 18),
+      label: Text(libelle),
     );
   }
 }
 
 class _DetailItem extends StatelessWidget {
-  const _DetailItem({required this.reclamation, this.numero});
+  const _DetailItem({required this.reclamation, this.numero, this.actions});
+
+  final Widget? actions;
 
   final Map<String, dynamic> reclamation;
   final int? numero;
@@ -331,8 +345,8 @@ class _DetailItem extends StatelessWidget {
             spacing: 8,
             runSpacing: 6,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (numero != null)
                     Padding(
@@ -409,13 +423,13 @@ class _DetailItem extends StatelessWidget {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: photos.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) => _PhotoThumbnail(
-                  chemin: photos[index],
-                ),
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, index) =>
+                    _PhotoThumbnail(chemin: photos[index]),
               ),
             ),
           ],
+          ?actions,
         ],
       ),
     );
@@ -450,16 +464,11 @@ List<String> _lirePhotos(dynamic valeur) {
 }
 
 String _formaterCoordonnees(dynamic latitude, dynamic longitude) {
-  final lat = _lireNombre(latitude);
-  final lon = _lireNombre(longitude);
+  final lat = lireNombre(latitude);
+  final lon = lireNombre(longitude);
 
   if (lat == null || lon == null) return 'Coordonnées indisponibles';
   return '${lat.toStringAsFixed(5)}, ${lon.toStringAsFixed(5)}';
-}
-
-double? _lireNombre(dynamic valeur) {
-  if (valeur is num) return valeur.toDouble();
-  return double.tryParse(valeur?.toString() ?? '');
 }
 
 class _PhotoThumbnail extends StatefulWidget {
@@ -486,6 +495,7 @@ class _PhotoThumbnailState extends State<_PhotoThumbnail> {
     if (oldWidget.chemin != widget.chemin) _chargerUrl();
   }
 
+  // Réutiliser le même lien signé lors des reconstructions de la fiche.
   void _chargerUrl() {
     _url = ReclamationService.urlPhoto(widget.chemin);
   }
@@ -536,33 +546,63 @@ class _PhotoThumbnailState extends State<_PhotoThumbnail> {
               );
             }
 
-            return Image.network(
-              snapshot.data!,
-              key: ValueKey(snapshot.data),
-              fit: BoxFit.cover,
-              loadingBuilder: (context, child, loadingProgress) {
-                if (loadingProgress == null) return child;
-
-                final total = loadingProgress.expectedTotalBytes;
-                final progress = total == null
-                    ? null
-                    : loadingProgress.cumulativeBytesLoaded / total;
-
-                return ColoredBox(
-                  color: Colors.black12,
-                  child: Center(
-                    child: SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        value: progress,
-                        strokeWidth: 2,
+            final url = snapshot.data!;
+            // Le zoom réutilise l’image privée déjà chargée pour cette miniature.
+            return GestureDetector(
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (dialogContext) => Dialog(
+                  backgroundColor: Colors.transparent,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: InteractiveViewer(
+                      child: Image.network(
+                        url,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stack) => IconButton(
+                          tooltip: 'Réessayer le chargement de la photo',
+                          icon: const Icon(
+                            Icons.refresh_rounded,
+                            color: Colors.white,
+                          ),
+                          onPressed: () {
+                            Navigator.of(dialogContext).pop();
+                            if (mounted) _reessayer();
+                          },
+                        ),
                       ),
                     ),
                   ),
-                );
-              },
-              errorBuilder: (context, error, stackTrace) => _afficherErreur(),
+                ),
+              ),
+              child: Image.network(
+                url,
+                key: ValueKey(snapshot.data),
+                fit: BoxFit.cover,
+                loadingBuilder: (context, child, loadingProgress) {
+                  if (loadingProgress == null) return child;
+
+                  final total = loadingProgress.expectedTotalBytes;
+                  final progress = total == null
+                      ? null
+                      : loadingProgress.cumulativeBytesLoaded / total;
+
+                  return ColoredBox(
+                    color: Colors.black12,
+                    child: Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          value: progress,
+                          strokeWidth: 2,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+                errorBuilder: (context, error, stackTrace) => _afficherErreur(),
+              ),
             );
           },
         ),

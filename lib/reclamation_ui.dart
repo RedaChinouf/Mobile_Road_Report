@@ -1,6 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
 import 'app_colors.dart';
 
+/// Le code est transmis à Supabase. Le libellé n’intervient que dans l’affichage et la recherche.
 class CategorieReclamation {
   const CategorieReclamation({
     required this.code,
@@ -19,31 +21,36 @@ const List<CategorieReclamation> kCategories = [
   CategorieReclamation(
     code: 'tampon_manquant',
     libelle: 'Tampon manquant',
-    description: 'Plaque d\'égout ou regard ouvert représentant un danger sur la voie.',
+    description:
+        'Plaque d\'égout ou regard ouvert représentant un danger sur la voie.',
     icone: Icons.blur_circular,
   ),
   CategorieReclamation(
     code: 'tranchee',
-    libelle: 'Tranchée',
-    description: 'Ouverture ou fouille sur la chaussée mal rebouchée ou non signalée.',
+    libelle: 'Tranchée / Nids de poule',
+    description:
+        'Ouverture, nid-de-poule ou fouille mal rebouchée sur la chaussée.',
     icone: Icons.construction,
   ),
   CategorieReclamation(
     code: 'chute_arbre',
     libelle: 'Chute d\'arbre',
-    description: 'Arbre ou branche bloquant partiellement ou totalement la circulation.',
+    description:
+        'Arbre ou branche bloquant partiellement ou totalement la circulation.',
     icone: Icons.park,
   ),
   CategorieReclamation(
     code: 'chaussee_degradee',
     libelle: 'Chaussée dégradée',
-    description: 'Nid-de-poule profond, affaissement ou revêtement fortement fissuré.',
+    description:
+        'Nid-de-poule profond, affaissement ou revêtement fortement fissuré.',
     icone: Icons.add_road,
   ),
   CategorieReclamation(
     code: 'panne_eclairage',
     libelle: 'Panne d\'éclairage',
-    description: 'Lampadaire éteint ou défectueux réduisant la visibilité nocturne.',
+    description:
+        'Lampadaire éteint ou défectueux réduisant la visibilité nocturne.',
     icone: Icons.lightbulb_outline,
   ),
   CategorieReclamation(
@@ -91,19 +98,54 @@ String descriptionStatut(String? statut) {
   }
 }
 
-Color couleurStatut(String? statut) {
+// Les libellés courts laissent de la place au nom de rue dans la liste.
+String libelleCourtStatut(String? statut) {
   switch (statut) {
     case 'refuser':
-      return statusNotApprovedRed;  // Red: Not approved
+      return 'Refusée';
     case 'resolu':
-      return statusFinishedGreen;   // Green: Work finished
+      return 'Résolue';
     case 'inprogress':
+      return 'En cours';
     default:
-      return statusInProgressAmber; // Orange: Still working on it
+      return 'Inconnu';
   }
 }
 
-Widget buildStatutBadge(String? statut) {
+Color couleurStatut(String? statut) {
+  switch (statut) {
+    case 'refuser':
+      return statusNotApprovedRed;
+    case 'resolu':
+      return statusFinishedGreen;
+    case 'inprogress':
+      return statusInProgressAmber;
+    default:
+      return Colors.grey;
+  }
+}
+
+/// La liste garde tous les signalements. La carte des agents masque les
+/// refus par défaut, mais une recherche explicite peut les retrouver.
+List<Map<String, dynamic>> filtrerCarte(
+  List<Map<String, dynamic>> lignes,
+  String recherche, {
+  required bool employe,
+}) {
+  final texte = recherche.trim().toLowerCase();
+  return lignes.where((ligne) {
+    final statut = ligne['statut']?.toString();
+    if (texte.isEmpty) return !employe || statut != 'refuser';
+    return [
+      ligne['route_name']?.toString() ?? '',
+      categorieParCode(ligne['categorie']).libelle,
+      libelleStatut(statut),
+      libelleCourtStatut(statut),
+    ].any((mot) => mot.toLowerCase().contains(texte));
+  }).toList();
+}
+
+Widget buildStatutBadge(String? statut, {bool court = false}) {
   final Color color = couleurStatut(statut);
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -121,12 +163,14 @@ Widget buildStatutBadge(String? statut) {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
-        Text(
-          libelleStatut(statut),
-          style: TextStyle(
-            color: color,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
+        Flexible(
+          child: Text(
+            court ? libelleCourtStatut(statut) : libelleStatut(statut),
+            style: TextStyle(
+              color: color,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
       ],
