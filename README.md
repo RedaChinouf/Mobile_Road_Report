@@ -208,4 +208,4 @@ Développement informatique · Année universitaire 2026–2027
 
 | Réalisation | Encadrement |
 |---|---|
-| Aymen AZZAOUI · Aymane tabibi · Reda CHINOUF | Pr. Kerkour |
+| Aymane AZZAOUI · Aymane tabibi · Reda CHINOUF | Pr. Kerkour |
